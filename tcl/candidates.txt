@@ -1,0 +1,32 @@
+# TCL G10 (Android 12, STT2.230203.001) — packages verified in docs/devices/tcl-g10.md.
+# Only the low-risk half: no streaming apps, no inputs, no voice, no screensaver.
+# Each line is reversible with `./tcl/apply.sh --restore`.
+
+# --- telemetry / attribution ---
+com.google.android.feedback
+com.google.android.partnersetup
+
+# --- past first-run, unused, or replaced by the new home screen ---
+com.google.android.onetimeinitializer     # one-time Google init; setup already complete
+com.tcl.initsetup                         # TCL first-run setup; already past
+com.tcl.partnercustomizer                 # TCL home-row tiles; replaced by dumbtv home
+com.tcl.ocean.instructions                # on-TV manual
+com.tcl.repairguide                       # built-in repair guide
+com.tcl.UpdatePeripheral                  # peripheral firmware helper
+
+# --- platform features not used on a TV ---
+com.android.dynsystem                     # dynamic system updates
+com.android.managedprovisioning           # work-profile provisioning
+com.android.printspooler                  # printing
+com.android.wallpaper.livepicker          # live wallpaper picker
+
+# Deliberately NOT here, though the G10 doc disables them:
+#   com.google.android.apps.tv.dreamx        screensaver (owner wants it kept)
+#   com.google.android.katniss               voice search / remote mic (owner wants it kept)
+#   com.google.android.tv.remote.service     phone remote + voice path
+#   com.tcl.suspension                       input/source path; HDMI selection depends on it
+#   com.tcl.ttvs                             carries the vendor update UI
+#   com.tcl.airplay2 / com.realtek.airplay2  AirPlay receivers
+#   com.tcl.gamebar, com.tcl.ui_mediaCenter  game overlay, media player
+#   com.tcl.android.webview                  WebView fallback
+#   com.google.android.marvin.talkback       accessibility

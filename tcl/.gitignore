@@ -1,0 +1,5 @@
+logs/
+report/
+apk/
+glass/build/
+glass/release.keystore
