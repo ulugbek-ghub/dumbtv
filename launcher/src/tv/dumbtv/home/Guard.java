@@ -21,6 +21,8 @@ import android.view.accessibility.AccessibilityEvent;
 /**
  * Fire OS keeps HOME bound to Amazon's protected launcher and handles the HOME key before any
  * accessibility filter sees it, so this service waits for Amazon's home window and replaces it.
+ * TCL's Google TV firmware does the same with Google's launcher: it resolves HOME to
+ * {@code launcherx} whatever the Android HOME role says, so the same wait applies.
  *
  * A plain startActivity right after a HOME press is held back by Android's five-second
  * app-switch delay. An alarm-fired PendingIntent is sent by system_server, which is exempt,
@@ -28,7 +30,7 @@ import android.view.accessibility.AccessibilityEvent;
  * {@code min_futurity=0}, which install.sh sets: in the global {@code alarm_manager_constants}
  * up to Android 11, in DeviceConfig {@code alarm_manager} from Android 12.
  *
- * Amazon's home is covered with a plain overlay until ours has drawn, so it never shows.
+ * The stock home is covered with a plain overlay until ours has drawn, so it never shows.
  *
  * Android 11 refuses an activity start from an app with no visible window, even one sent
  * through system_server by an alarm ("Background activity start ... callingUidHasAnyVisibleWindow:
@@ -36,12 +38,23 @@ import android.view.accessibility.AccessibilityEvent;
  * window manager: {@link #launchWhenCovered} fires it from the cover's first draw pass.
  *
  * Waking from standby resumes whatever was on screen without a new window event. If the last
- * window was Amazon's home screen, ours is brought up at once. Amazon's other launcher screens,
- * such as its settings grid, are left alone, as is a wake before any window was seen.
+ * window was the stock home screen, ours is brought up at once. The stock launcher's other
+ * screens, such as its settings grid, are left alone, as is a wake before any window was seen.
  */
 public final class Guard extends AccessibilityService {
+    /** Amazon's launcher: Options hands HOME back to it on Fire OS. */
     static final String AMAZON = "com.amazon.tv.launcher";
-    private static final String AMAZON_HOME = "com.amazon.tv.launcher.ui.HomeActivity_vNext";
+    /**
+     * The stock homes this replaces, each with the one activity of it that is the home screen.
+     * A stock launcher's other windows, such as Google TV's profile picker, are left alone.
+     */
+    private static final String[][] STOCK_HOMES = {
+            {AMAZON, "com.amazon.tv.launcher.ui.HomeActivity_vNext"},
+            {"com.google.android.apps.tv.launcherx",
+                    "com.google.android.apps.tv.launcherx.home.VanillaModeHomeActivity"},
+            {"com.google.android.apps.tv.launcherx",
+                    "com.google.android.apps.tv.launcherx.home.HomeActivity"},
+    };
     private static final long COVER_MAX_MS = 1500;
     private static final long REPEAT_MS = 1000;
     private static final long LAUNCH_FALLBACK_MS = 150;
@@ -52,19 +65,25 @@ public final class Guard extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable uncover = this::uncover;
     private final Runnable launch = () -> home(this);
+    /** A HOME press that arrived inside {@link #REPEAT_MS} of the last launch, run after it. */
+    private final Runnable again = () -> {
+        lastLaunch = SystemClock.uptimeMillis();
+        launchWhenCovered();
+    };
     private View cover;
     private long lastLaunch;
-    private boolean onAmazonHome;
+    private boolean onStockHome;
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            if (!paused && onAmazonHome) launchWhenCovered();
+            if (!paused && onStockHome) launchWhenCovered();
         }
     };
 
     /** Lets Amazon's home stay on screen until the user leaves it. */
     static void pause() {
         paused = true;
+        if (running != null) running.handler.removeCallbacks(running.again);
         Keeper.pause();
     }
 
@@ -77,6 +96,7 @@ public final class Guard extends AccessibilityService {
     static void arrived(Context c) {
         AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         alarms.cancel(launch(c));
+        if (running != null) running.handler.removeCallbacks(running.again);
     }
 
     /** Called once our home window is on screen. */
@@ -88,7 +108,7 @@ public final class Guard extends AccessibilityService {
         Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setClass(c, Home.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT,
+        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_CANCEL_CURRENT,
                 ActivityOptions.makeCustomAnimation(c, 0, 0).toBundle());
     }
 
@@ -125,6 +145,7 @@ public final class Guard extends AccessibilityService {
     public void onDestroy() {
         handler.removeCallbacks(uncover);
         handler.removeCallbacks(launch);
+        handler.removeCallbacks(again);
         try {
             unregisterReceiver(screenOn);
         } catch (IllegalArgumentException ignored) {
@@ -139,19 +160,43 @@ public final class Guard extends AccessibilityService {
         if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = e.getPackageName(), cls = e.getClassName();
         if (pkg == null) return;
-        if (!AMAZON.contentEquals(pkg)) {
+        if (!stockLauncher(pkg)) {
             if ("com.android.systemui".contentEquals(pkg) || "android".contentEquals(pkg)) return;
-            onAmazonHome = false;
+            onStockHome = false;
             paused = false;
             if (!getPackageName().contentEquals(pkg)) arrived(this);
             return;
         }
-        onAmazonHome = cls != null && AMAZON_HOME.contentEquals(cls);
-        if (paused || !onAmazonHome) return;
+        onStockHome = isHomeScreen(pkg, cls);
+        if (paused || !onStockHome) return;
         long now = SystemClock.uptimeMillis();
-        if (now - lastLaunch < REPEAT_MS) return;
+        long wait = REPEAT_MS - (now - lastLaunch);
+        if (wait > 0) {
+            // Another HOME press can beat the last launch; dropping it would leave the stock
+            // home on screen until the next press, so it is kept and run when the gap is up.
+            handler.removeCallbacks(again);
+            handler.postDelayed(again, wait);
+            return;
+        }
         lastLaunch = now;
         launchWhenCovered();
+    }
+
+    /** True for a package that has a home screen in {@link #STOCK_HOMES}. */
+    private static boolean stockLauncher(CharSequence pkg) {
+        for (String[] home : STOCK_HOMES) {
+            if (home[0].contentEquals(pkg)) return true;
+        }
+        return false;
+    }
+
+    /** True when {@code pkg}/{@code cls} is one of the home screens, not another of its windows. */
+    private static boolean isHomeScreen(CharSequence pkg, CharSequence cls) {
+        if (cls == null) return false;
+        for (String[] home : STOCK_HOMES) {
+            if (home[0].contentEquals(pkg) && home[1].contentEquals(cls)) return true;
+        }
+        return false;
     }
 
     /**
@@ -162,6 +207,7 @@ public final class Guard extends AccessibilityService {
      */
     private void launchWhenCovered() {
         handler.removeCallbacks(launch);
+        handler.removeCallbacks(again);
         if (cover == null) {
             home(this);
             return;
