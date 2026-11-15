@@ -1008,9 +1008,21 @@ done
 4. No on-device DNS filtering.
 5. Square-icon tile rendering is a future `Tile.java` change.
 
+### UI polish (2026-11-15, second build)
+
+| Change | Description |
+|--------|-------------|
+| **Date size & colour** | Increased from 15 sp `MUTED` to **18 sp `TEXT`** for better readability on the TV |
+| **Capitalised date** | Each word in the date string now starts with an uppercase letter (e.g. "Yakshanba, 15-Noyabr" instead of "yakshanba, 15-noyabr") |
+| **Locale adaptation** | Registered for `ACTION_LOCALE_CHANGED` — the date format updates immediately when the system language changes |
+| **Bottom bar** | Replaced the solid `0x40000000` background with a **top-to-bottom gradient** (transparent → semi‑black) + a subtle top highlight line |
+| **Clear RAM chip** | Reduced to **12 sp** with a distinct darker idle background (`0x20000000`), making it visually separate from the Options/Settings navigation chips |
+
+All changes are in `Home.java`. Rebuilt as the same 1.5.1 / code 7, no permission or behaviour impact.
+
 ## Version history
 
 | Version | Code | Date | Changes |
 |---------|------|------|---------|
 | 1.5 | 6 | 2026-10-26 | Refinement pass (SF Pro, no labels, centring, motion) + persistence fix |
-| 1.5.1 | 7 | 2026-11-15 | Pre-emptive Guard cover on cold boot |
+| 1.5.1 | 7 | 2026-11-15 | Pre-emptive Guard cover on cold boot, UI polish, bloatware disable |
