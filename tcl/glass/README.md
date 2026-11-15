@@ -1,302 +1,318 @@
-# dumbtv home
+# DumbTV Glass
 
-A home screen for Fire TV that does one job: show your apps and your HDMI inputs.
+DumbTV Glass is the glass-styled DumbTV home screen, packaged as
+`tv.dumbtv.home.glass` and built from `tcl/glass/`. It shows apps and HDMI inputs,
+takes over the HOME key with an accessibility Guard, and leaves the stock launcher
+installed and enabled.
 
-<p align="center">
-  <img src="../docs/assets/screens/home.png" alt="dumbtv home: a clock, an Apps row and an Inputs row" width="720">
-</p>
+It is a plain Java Android launcher. It has no INTERNET permission, no ads, no
+recommended rows, no account and no update checks. It declares
+`SYSTEM_ALERT_WINDOW` for the background HOME launch and
+`KILL_BACKGROUND_PROCESSES` for its Clear RAM button. The legacy usage, boot and
+task permissions are capped at SDK 27 for the Fire OS 6 Keeper, which the Glass
+build does not reach.
 
-- **54 KB.** Plain Java and Android views. No AndroidX, Kotlin, Compose, Play
-  Services or any other library.
-- **No network.** There is no `INTERNET` permission, so Android will not let it
-  open a connection.
-- **No permissions on Fire OS 7 and 8.** It declares three (usage access, task
-  order, boot completed), each limited to Android 8.1 and earlier, for the Fire OS 6
-  Keeper below. Check: `aapt2 dump permissions dumbtv-home.apk`.
-- **No ads, no recommended rows, no account, no analytics, no update checks.**
-- About 60–70 MB of memory with the home screen showing, about 37 MB while an app
-  plays (measured on a Fire TV Edition television with 1.4 GB of RAM).
+## Compatibility
+
+Verified on this television:
+
+| | |
+|---|---|
+| Manufacturer / brand | TCL / TCL |
+| Device | G10 (`G10_4K_GB_NF_32BIT`) |
+| Android | 14, SDK 34 |
+| Platform | `ro.board.platform=rtd6748` |
+| Package / activity | `tv.dumbtv.home.glass` / `.Home` |
+| Stock launcher | `com.google.android.apps.tv.launcherx/.home.HomeActivity` |
+
+The owner's RTD2875P name is the retail/platform-family label; Android reports
+`rtd6748`. Other TCL models and firmware are not verified. TclAppBoot and the
+app-op names are firmware-specific, so treat this document as a TCL G10 Android 14
+guide, not a universal Android TV installer.
+
+The stock launcher stays installed and enabled. DumbTV Glass does not disable
+packages, use root, remount partitions, write `/system`, or change the signing key.
+
+## Requirements
+
+- A TCL G10 with ADB debugging enabled.
+- `adb` from Android platform-tools.
+- The TV and computer on the same network.
+- JDK 17 and an Android SDK with `platforms;android-34` and build-tools for a
+  source build.
+
+Connect over Wi-Fi:
+
+```sh
+adb connect <tv-ip>:5555
+adb devices
+```
+
+A person must accept `Allow USB debugging?` on the TV, with `Always allow` ticked.
+An `unauthorized` line means the prompt is still waiting. Do not retry in a loop.
+
+Before installing, identify the target:
+
+```sh
+adb shell getprop ro.product.manufacturer   # TCL
+adb shell getprop ro.product.device         # G10
+adb shell getprop ro.build.version.sdk      # 34
+```
+
+If `adb devices` lists more than one device, do not guess: set `ADB_SERIAL` to the
+TV's serial or address and run the installer with that variable.
 
 ## Install
 
-You need `adb` and a TV with ADB debugging on.
-
 ```sh
-adb connect <tv-ip>:5555         # accept "Allow USB debugging?" on the TV
-./launcher/install.sh            # download, check the SHA-256, install, take over HOME
+./tcl/glass/install.sh
 ```
 
-The APK comes from this repository's
-[releases](https://github.com/humblemuzzu/dumbtv/releases/latest), and `install.sh`
-refuses it if the checksum differs from the one in `version.env`. Installing the
-APK by hand works, but HOME only switches over once `install.sh` (or
-`scripts/launcher.sh`) has set up the HOME hook described below.
+This is a **build-from-source** installer. It runs `build.sh`, then installs
+`build/dumbtv-home.apk` signed with `tcl/glass/release.keystore`. The published
+`dumbtv-home.apk` release is the canonical `tv.dumbtv.home` package, not the Glass
+package, so this installer does not download it. `--build` is accepted as an alias
+for the default.
 
-Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
+The installer:
+
+1. Builds and installs `tv.dumbtv.home.glass` in place. It does not uninstall or
+   disable the stock launcher.
+2. Asks Android to prefer `tv.dumbtv.home.glass/.Home` for HOME. This is
+   best-effort; the Guard is what makes HOME work on this firmware.
+3. On a TCL TV, starts the app once so it is not in Android's stopped state.
+4. Grants and verifies `AUTO_START=allow` and `SYSTEM_ALERT_WINDOW=allow`, then
+   flushes AppOps with `appops write-settings`.
+5. Sets `device_config alarm_manager min_futurity=0` on Android 12+ (the legacy
+   `settings global alarm_manager_constants` on older builds), then verifies it on
+   TCL.
+6. Adds `tv.dumbtv.home.glass/.Guard` to the enabled accessibility services while
+   preserving any other service, and verifies that the TV actually bound it.
+7. Starts the launcher and prints the accessibility and front-window state.
+
+Any failed critical step stops the installer with the failing operation. It does
+not reboot the TV.
+
+## TCL-specific permissions
+
+### AUTO_START
+
+TCL's TclAppBoot refuses to bind an accessibility service until the app has the
+`AUTO_START` app-op. The firmware log looks like:
+
+```text
+[TclAppBoot]:forbid bind service ComponentInfo{tv.dumbtv.home.glass/tv.dumbtv.home.glass.Guard}
+reason: 'callee_does't_have_OP_AUTO_START_permission.'
+```
+
+The installer grants it with `adb shell appops set tv.dumbtv.home.glass AUTO_START
+allow` and reads it back. It only applies this on devices whose
+`ro.product.manufacturer` contains `TCL` (case-insensitive). On another
+manufacturer it prints a note and skips the TCL app-ops; that path is not verified
+for Glass.
+
+### SYSTEM_ALERT_WINDOW
+
+Android 11 and later refuse a background activity start unless the app is exempt.
+The Guard's alarm launch needs the `SYSTEM_ALERT_WINDOW` app-op for that
+exemption. The app already declares the permission; the installer grants the
+app-op and verifies it.
+
+### Why appops write-settings is required
+
+`appops set` updates AppOps in memory, but Android may write the changes to disk
+in a batch up to about 30 minutes later. A reboot before that batch is written
+loses the grants. The installer runs:
+
+```sh
+adb shell appops write-settings
+```
+
+and requires the confirmation (`Current settings written.`) before continuing.
+Without this, AUTO_START or SYSTEM_ALERT_WINDOW can appear to work and then be
+gone after the next boot.
+
+### min_futurity
+
+Android normally delays an alarm by several seconds. `min_futurity=0` lets the
+Guard's alarm fire immediately so it can front DumbTV before the stock launcher
+settles. On Android 12+ this is a DeviceConfig value:
+
+```sh
+adb shell device_config get alarm_manager min_futurity
+```
+
+The expected value is `0`. The installer saves a previous non-zero value and
+restores it on `--undo`. It verifies the value on TCL before binding Guard; if the
+read-back is not `0`, it stops instead of falling back to a delayed HOME.
+
+## How HOME works on the TCL G10
+
+The firmware resolves HOME to `com.google.android.apps.tv.launcherx` even when the
+Android HOME role names `tv.dumbtv.home.glass`. The role alone is not enough.
+
+1. `Guard` is an accessibility service. At cold boot it pre-emptively covers the
+   screen and launches DumbTV before the stock launcher can draw. On warm HOME
+   presses it watches window-state changes and does not read screen content.
+2. When the stock launcher appears, Guard covers it with a
+   `TYPE_ACCESSIBILITY_OVERLAY` for at most 1.5 s, presses HOME, and hides the
+   cover. The overlay has no surface while idle.
+3. The actual app launch comes from an alarm. That is why `min_futurity=0` and the
+   `SYSTEM_ALERT_WINDOW` exemption are required.
+4. HOME opens DumbTV with the first app tile focused and **does not launch** that
+   app. OK launches the focused app. HOME after an app returns to DumbTV and
+   focuses the first app again.
+
+The Guard only handles HOME; it does not intercept other remote keys. The stock
+launcher remains installed and enabled underneath it.
+
+## Verify after installation
+
+Use the actual package name printed by the installer
+(`tv.dumbtv.home.glass` here):
+
+```sh
+PKG=tv.dumbtv.home.glass
+
+adb shell appops get "$PKG" AUTO_START
+adb shell appops get "$PKG" SYSTEM_ALERT_WINDOW
+adb shell device_config get alarm_manager min_futurity
+adb shell settings get secure accessibility_enabled
+adb shell settings get secure enabled_accessibility_services
+adb shell dumpsys accessibility | grep -A20 "Bound services"
+adb shell dumpsys window | grep -m1 mCurrentFocus
+```
+
+Do not treat a successful command exit status as proof. Read the values:
+
+- Both AppOps should say `allow`.
+- `min_futurity` should read `0`.
+- `enabled_accessibility_services` should contain
+  `tv.dumbtv.home.glass/tv.dumbtv.home.glass.Guard`.
+- `Bound services` should include the Guard, labelled `dumbtv home button`.
+- The current focus should be `tv.dumbtv.home.glass/.Home` after HOME.
+- `adb shell pm list packages -e` should still list
+  `com.google.android.apps.tv.launcherx`.
+
+The installer prints the same evidence at the end of a successful run.
 
 ## Using it
 
 | Remote | Does |
 |---|---|
-| OK | open the app, or switch to the input |
-| Hold OK, or ☰ Menu | Move, Rename, Hide, App info |
-| With Child lock on: hold ☰ Menu for 3 s | Options |
-| Move mode | ◀ ▶ moves the tile, ▲ ▼ moves it a line in the grid, any other key drops it |
+| OK | open the focused app or input |
+| D-pad | move focus; HOME refocuses the first tile |
+| Hold OK, or Menu | Move, Rename, Hide, App info |
 | Up from the top row | Options and Settings |
 | Back on the home screen | jump to the first tile |
-| On an input: Back | back to the home screen |
-| On an input: ☰ Menu | show the input's name again |
-| Hold HOME | Fire OS quick menu (Amazon's, unchanged) |
+| Back on an input | back to the home screen |
 
-**Options** cycles each setting with ◀ ▶ or OK:
+Options cycles with D-pad or OK. The settings file is:
 
-| Setting | Choices |
+```text
+/sdcard/Android/media/tv.dumbtv.home.glass/home.conf
+```
+
+Wallpaper and fonts live in the same media folder:
+
+```text
+/sdcard/Android/media/tv.dumbtv.home.glass/wallpaper.png
+/sdcard/Android/media/tv.dumbtv.home.glass/fonts/font-regular.ttf
+```
+
+The installer does not overwrite them. SF Pro is read from the media folder at
+runtime and is not bundled in the APK. A factory reset or a wiped media folder
+removes it; re-push the owner's copy to restore it.
+
+## Undo
+
+```sh
+./tcl/glass/install.sh --undo
+```
+
+The undo path:
+
+- force-stops `tv.dumbtv.home.glass`;
+- resets `GET_USAGE_STATS`, `AUTO_START` and `SYSTEM_ALERT_WINDOW` for the package
+  and flushes AppOps best-effort;
+- restores the previous `min_futurity` value;
+- removes the Guard from the enabled accessibility services without removing other
+  services;
+- removes the package from the device-idle whitelist;
+- if `com.google.android.apps.tv.launcherx` is installed, asks Android to prefer
+  its `.home.HomeActivity` for HOME and starts HOME.
+
+It does **not** uninstall DumbTV Glass, the stock launcher, or any other package,
+and it does not factory-reset the TV. To remove the app itself:
+
+```sh
+adb uninstall tv.dumbtv.home.glass
+```
+
+If the stock launcher is missing, `--undo` cannot restore it; do not disable the
+stock launcher to work around that.
+
+## Build and signing
+
+```sh
+./tcl/glass/build.sh
+```
+
+`build.sh` uses JDK 17, `MIN_SDK=28`, `COMPILE_SDK=34`, and the SDK's newest
+build-tools. It runs aapt2, javac, d8, zipalign and apksigner directly; there is
+no Gradle. On this TV the build used build-tools 37.0.0.
+
+The default signing key is `tcl/glass/release.keystore` (alias `home`). Keep it:
+Android will not update an installed package whose key differs.
+`DUMBTV_KEYSTORE` and `DUMBTV_KEYPASS` can override the defaults; leave them
+unset for the normal Glass build.
+
+`version.env` records the canonical `tv.dumbtv.home` release hash. The locally
+built Glass APK has a different SHA-256 and the Glass installer does not verify
+that hash. Do not copy the canonical release hash into a Glass release note.
+
+## Troubleshooting
+
+| Symptom | What to do |
 |---|---|
-| Accent | white, blue, cyan, green, amber, red, pink, violet |
-| Tiles | small, medium, large |
-| Layout | rows, or a grid that wraps to as many columns as fit |
-| App order | your order, or recently used: the apps row re-sorts on each return home, newest first. It counts apps opened from dumbtv home, plus apps opened any other way (voice, another app) on Fire OS 6, where the launcher already has usage access. Apps never opened keep your order after the rest |
-| App names | on focus, always, never |
-| Clock | system, 24-hour, 12-hour |
-| Memory meter | hidden, shown: free memory under the date, with a bar of what is in use; amber, with "running low", when Android reports low memory or under 15% is free. It only shows the numbers: it closes and frees nothing, and needs no permission |
-| Inputs row | shown, hidden |
-| Open inputs with | Automatic, the TV's app, dumbtv home (see below) |
-| Background | black, graphite, midnight, image, adaptive, adaptive tint |
-| Image dim, wallpaper rotation | for image backgrounds |
-| Child lock | off, on: hides Options and Settings and turns off Hold OK and ☰ Menu on tiles, so the home screen only opens apps and inputs (see below) |
+| `unauthorized` | Accept the debugging prompt on the TV with `Always allow`; do not retry in a loop. |
+| `no TV connected` or more than one device | Run `adb devices`, then set `ADB_SERIAL` to the one TV. Do not guess. |
+| Build fails | Check JDK 17 and `platforms;android-34`/build-tools; read `build.sh`'s error. |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The installed app was signed with another key. Use `tcl/glass/release.keystore`; replacing it means uninstalling and losing in-app settings. |
+| `AUTO_START` not `allow` | TclAppBoot will refuse the Guard. Re-check the app-op and `appops write-settings`; do not disable other TCL packages. |
+| Guard did not bind | Check `accessibility_enabled`, the enabled services list, and logcat for `TclAppBoot` or `A11yAuthorizer`. The installer prints the failing hint. |
+| HOME still opens the stock launcher | Check that Guard is bound and that `SYSTEM_ALERT_WINDOW`/`AUTO_START` are `allow`. Re-run the installer; do not disable the stock launcher. |
+| `min_futurity` is not `0` | The installer stops. Check `device_config get alarm_manager min_futurity`; do not bypass it with a delayed HOME. |
+| HOME works, then the stock launcher shows | A firmware update or a lost AppOps batch reset the grants. Re-run the installer, then reboot only with the owner's approval. |
+| TV is asleep during install | Press a button on the remote. `start_home` prints a note if it cannot draw in time. |
+| An app stopped working after the install | This installer changes no app packages. Check the app's own update/login state before changing system packages. |
 
-Below them: Next wallpaper, which apps and inputs appear on the home screen, a
-reset for order, names and hidden tiles, and **Open Amazon's home screen**. Apps
-without a TV banner, like the Appstore, start hidden; tick them to add them.
-
-| Grid layout | Adaptive background | Adaptive tint |
-|---|---|---|
-| ![Grid layout](../docs/assets/screens/grid.png) | ![Adaptive background](../docs/assets/screens/adaptive.png) | ![Adaptive tint](../docs/assets/screens/tint.png) |
-
-## HDMI inputs
-
-**Options › Open inputs with** decides what an input tile does:
-
-- **Automatic** (default): the TV's own app, when exactly one app other than
-  Amazon's Live TV claims the input; otherwise the launcher's own screen. Amazon's
-  Live TV claims every input and then opens its settings or a channel scan.
-- **The TV's app**: always hand the input to the TV's app, as releases up to 1.1
-  did.
-- **dumbtv home**: always use the launcher's own screen. It uses Android's public
-  `TvView`: the picture, the input's name for a moment, and "No signal" when nothing
-  is connected. Back returns to the home screen, and HOME releases the input at
-  once. Nothing new is requested to do this.
-
-## Child lock
-
-For a TV children use. **Options › Child lock › On** hides the Options and Settings
-buttons and turns off Hold OK and ☰ Menu on tiles, so nobody can move, rename or hide
-a tile, or reach App info, from the home screen. Apps and inputs open as usual.
-
-To change something, **hold ☰ Menu for 3 seconds** on the home screen: Options opens,
-and Child lock › Off brings everything back. A short press does nothing. Over adb,
-`lock=off` in `home.conf` does the same.
-
-It keeps small hands out of dumbtv home; it is not a PIN, and it cannot lock what
-Fire OS owns. Holding HOME still opens Fire OS's own quick menu (on a Fire TV Edition
-TV: Inputs, Apps, Picture, Sound, Sleep Timer), and a remote's app buttons, or its
-Settings button where it has one, still work. A PIN on dumbtv's buttons would leave
-those doors open just the same. Fire OS has its own Parental Controls
-under Settings › Preferences, which use your Amazon PIN; dumbtv leaves them alone.
-
-## The settings file
-
-Everything lives in one text file on the TV:
-
-```
-/sdcard/Android/data/tv.dumbtv.home/files/home.conf
-```
-
-```ini
-# white blue cyan green amber red pink violet, or #RRGGBB
-accent=blue
-# small medium large
-tiles=medium
-# rows grid
-layout=rows
-# custom recent (recent = newest first; the history stays in the app's private storage)
-order=custom
-# focus always never
-labels=focus
-# auto 24h 12h
-clock=auto
-# off on
-memory=off
-# on off
-inputs=on
-# auto tv home
-switch=auto
-# black graphite midnight image adaptive adaptive-tint
-background=black
-# 0 20 40 60 80, image backgrounds only
-dim=40
-# off visit hourly daily daytime (visit = every return to the home screen)
-rotate=off
-# off on
-lock=off
-apps.order=com.amazon.firetv.youtube,org.videolan.vlc
-apps.hide=org.videolan.vlc
-apps.show=com.amazon.venezia
-inputs.hide=com.droidlogic.tvinput/.services.AV1InputService/HW1
-name.com.droidlogic.tvinput/.services.Hdmi2InputService/HW6=PS5
-```
-
-Comments go on their own line. Back it up with `adb pull`, restore it with
-`adb push`; changes apply the next time the home screen comes back.
-
-### Wallpapers
-
-No permission is needed: the launcher reads its own folder.
-
-- **One wallpaper:** push it as `wallpaper.jpg` (or `.jpeg`, `.png`, `.webp`) into
-  the folder above and set `background=image`.
-- **Several:** push them into a `wallpapers/` subfolder, with any names, and pick a
-  rotation. While that folder has images, `wallpaper.jpg` is ignored.
+For low-level diagnosis:
 
 ```sh
-adb shell mkdir -p /sdcard/Android/data/tv.dumbtv.home/files/wallpapers
-adb push *.jpg /sdcard/Android/data/tv.dumbtv.home/files/wallpapers/
+adb logcat -d -b all | grep -E "TclAppBoot|A11yAuthorizer|dumbtv|Guard"
 ```
 
-### Fire OS 8: where adb can write
-
-On Fire OS 8 (Android 11) `/sdcard/Android/data/<app>` is closed to `adb`: listing,
-reading and pushing all fail with `Permission denied`, so none of the commands above
-work there. The launcher also looks in its own media folder, which `adb` can still
-write:
-
-```
-/sdcard/Android/media/tv.dumbtv.home/home.conf
-/sdcard/Android/media/tv.dumbtv.home/wallpapers/
-```
-
-```sh
-adb shell mkdir -p /sdcard/Android/media/tv.dumbtv.home/wallpapers
-adb push *.jpg /sdcard/Android/media/tv.dumbtv.home/wallpapers/
-adb push home.conf /sdcard/Android/media/tv.dumbtv.home/home.conf
-```
-
-Wallpapers are read from both folders, in name order. A settings file pushed there
-is applied once, the next time the home screen comes back, and wins over what the TV
-has; what was applied is remembered, so the same push is not applied twice and a
-later change in Options is not overwritten by it.
-
-`rotate=daytime` matches wallpapers to the time of day by name: `morning` or `day`
-(06:00 to 13:00), `afternoon` or `evening` (13:00 to 20:00), `night` (the rest), as
-in `morning-coast.jpg`.
-
-`background=adaptive` takes a dark colour from the focused app's artwork.
-`background=adaptive-tint` keeps the wallpaper and adds a light wash of that
-colour; without a wallpaper it shows graphite.
-
-## How HOME works on Fire OS
-
-Fire OS has no working "default launcher" setting, and Amazon's launcher is a
-protected package. Measured on a Fire OS 7 television:
-
-1. **The HOME key cannot be intercepted.** Fire OS handles it before any
-   accessibility key filter runs. So `Guard`, a small accessibility service, waits
-   for Amazon's home window instead. It sees window changes only and reads no
-   screen content.
-2. **Android delays app launches for 5 s after HOME** (`APP_SWITCH_DELAY_TIME`),
-   which is why other launchers flash Amazon's home. A launch fired by
-   AlarmManager comes from `system_server` and is exempt.
-   `install.sh` sets `min_futurity=0` so the alarm fires at once; `--undo` removes
-   it. Up to Android 11 that is `settings global alarm_manager_constants`; Android
-   12 and later ignore it and read `device_config` namespace `alarm_manager`.
-3. **Amazon's home is covered before it draws.** `Guard` keeps an overlay ready,
-   with no surface while idle so it costs nothing during video, and removes it once
-   dumbtv home is on screen.
-4. **Fire OS 8 (Android 11) only lets an app with a visible window start an
-   activity.** The cover is that window, so `Guard` launches once it has drawn.
-
-HOME from an app shows about 0.3 s of black, then this home screen.
-
-### Fire OS 6
-
-Fire OS 6.7 refuses third-party accessibility services, so it uses `Keeper`, a
-small foreground service:
-
-1. UsageStats (`appops set tv.dumbtv.home GET_USAGE_STATS allow`, granted by
-   `install.sh`) tells it when Amazon's launcher comes to the front.
-2. `ActivityManager.moveTaskToFront` brings dumbtv home back. That is not an
-   activity launch, so the 5 s delay does not apply: under 0.25 s with a real
-   remote.
-3. At boot there is no dumbtv task yet, so the first start uses an alarm.
-
-**Options › Open Amazon's home screen** pauses the takeover until another app is
-opened.
-
-## Build it yourself
-
-Needs JDK 17 and the Android SDK (`platforms;android-25`, `build-tools`). There is
-no Gradle: `build.sh` runs aapt2, javac, d8, zipalign and apksigner directly, and
-compiles against Android 7.1 so one APK runs on Fire OS 6, 7 and 8.
-
-```sh
-brew install openjdk@17
-brew install --cask android-commandlinetools
-sdkmanager "platforms;android-25" "build-tools;34.0.0"
-./launcher/build.sh              # launcher/build/dumbtv-home.apk
-./launcher/install.sh --build    # build, install, take over HOME
-```
-
-On Linux, set `ANDROID_HOME`; `build.sh` finds a JDK 17 in
-`/usr/lib/jvm/java-17-openjdk` (Arch: `pacman -S jdk17-openjdk`). It prefers JDK 17
-because build-tools 34's `d8` has crashed on classes from newer JDKs.
-
-Your build is signed with a key `build.sh` creates on first run, and Android will
-not update the release with it or the other way round. `install.sh` says so; back
-up `home.conf`, then `adb uninstall tv.dumbtv.home`.
-
-## Diagnostics
-
-Logcat has everything under the tag `dumbtvtest`. For problems at boot, when the
-log has rotated by the time you can read it, the Keeper can also write a file that
-survives reboots:
-
-```sh
-adb shell touch /sdcard/Android/data/tv.dumbtv.home/files/debug
-```
-
-While that file exists, log lines go to `files/keeper.log` in the same folder.
-Delete both to stop.
+The old `dumbtvtest` debug tag was removed before the final build.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `src/.../Home.java` | the home screen: clock, Apps row, Inputs row, tile menu, move mode |
-| `src/.../Tile.java` | one tile, drawn in a single `onDraw`: banner or icon, focus ring |
-| `src/.../Grid.java` | the grid layout |
-| `src/.../FocusColor.java` | the colour for the adaptive backgrounds |
-| `src/.../Catalog.java` | which apps and inputs exist, and their order |
-| `src/.../Item.java` | one app or input |
-| `src/.../Input.java` | the built-in input screen (`TvView`) |
+| `src/.../Home.java` | home screen, clock, Apps and Inputs rows, focus |
+| `src/.../Guard.java` | accessibility HOME takeover — pre-emptively covers on cold boot |
+| `src/.../Keeper.java` | legacy Fire OS 6 takeover code; not reached by the Glass build |
 | `src/.../Config.java` | reads and writes `home.conf` |
-| `src/.../Options.java` | the settings screen |
-| `src/.../Ui.java` | shared colours, text and sizes |
-| `src/.../Guard.java` | the Fire OS 7 and 8 HOME takeover |
-| `src/.../Keeper.java` | the Fire OS 6 HOME takeover |
-| `src/.../Recent.java` | when each app was last opened, for App order › Recently used |
-| `src/.../BootReceiver.java` | restarts the Keeper after a boot or an update |
-| `build.sh` | aapt2, javac, d8, zipalign, apksigner |
-| `install.sh` | download and checksum (or `--build`), install, HOME hook, `--undo` |
-| `version.env` | the version and the release's SHA-256, read by the three scripts |
-| `release-check.sh` | checks that the version, the built APK and the GitHub release agree |
-| `tests/FocusColorTest.java` | host-side test for `FocusColor`, run by CI |
-| `tests/RecentTest.java` | host-side test for the Recently used order, run by CI |
+| `src/.../Ui.java` | shared colours, type and sizes |
+| `build.sh` | source build and signing |
+| `install.sh` | build/install, TCL AppOps, Guard, `--undo` |
+| `version.env` | canonical release version/hash metadata |
+| `tests/` | host-side FocusColor, Recent and Meter tests |
 
-## Releasing
+## Scope
 
-1. Bump `VERSION`, `VERSION_CODE` and `VERSION_NAME` in `version.env`.
-2. `./build.sh`, copy `build/dumbtv-home.apk` to `build/dumbtv-home-<VERSION>.apk`,
-   and put its SHA-256 in `version.env`.
-3. Upload it as `dumbtv-home.apk` to a release tagged `launcher-v<VERSION>`.
-4. `./launcher/release-check.sh` fails if the tag, the APK and the hash disagree.
-   CI runs `--manifest` on every push.
+The installer and the HOME takeover were verified on the TCL G10 profile above.
+Other TCL models, other Android TV vendors, and Fire OS builds are not guaranteed
+by this README. Do not describe unverified behavior as working. When reporting a
+result, separate what was read back from the TV, what was observed on screen, and
+what still needs a physical remote check.

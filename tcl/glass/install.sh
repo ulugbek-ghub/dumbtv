@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Installs dumbtv home on the TV and gives it the HOME button.
-#   ./launcher/install.sh            download the release APK (checksum-verified), install, take over HOME
-#   ./launcher/install.sh --build    build from source instead (needs a JDK and the Android SDK)
-#   ./launcher/install.sh --undo     hand HOME back to Amazon's launcher
+# Installs the TCL/glass dumbtv home on the TV and gives it the HOME button.
+#   ./tcl/glass/install.sh            build from source, install, take over HOME
+#   ./tcl/glass/install.sh --build    same as the default (kept for compatibility)
+#   ./tcl/glass/install.sh --undo     hand HOME back to the stock launcher
 # Pick the device with ADB_SERIAL when more than one is connected.
+#
+# The published release is the canonical tv.dumbtv.home APK, not this
+# tv.dumbtv.home.glass package, so this installer always builds the glass APK from
+# the checked-out source with tcl/glass/release.keystore.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 # shellcheck disable=SC1091
 source version.env
-APK_URL=https://github.com/humblemuzzu/dumbtv/releases/download/launcher-v$VERSION/dumbtv-home.apk
 
 PKG=tv.dumbtv.home.glass
 GUARD=$PKG/$PKG.Guard
@@ -20,12 +23,11 @@ adb_() { "$ADB" ${ADB_SERIAL:+-s "$ADB_SERIAL"} "$@"; }
 sh_() { adb_ shell "$@" </dev/null; }
 installed() { sh_ pm path "$1" 2>/dev/null | grep -q '^package:'; }
 # shellcheck disable=SC1091
-source ../scripts/home.sh
+source ../../scripts/home.sh
 
-mode=release
+mode=build
 case ${1:-} in
-  "") ;;
-  --build) mode=build ;;
+  ""|--build) mode=build ;;
   --undo) mode=undo ;;
   *) echo "usage: $0 [--build | --undo]" >&2; exit 2 ;;
 esac
@@ -36,6 +38,13 @@ state=$(adb_ get-state 2>/dev/null || true)
 
 dev_sdk=$(sh_ getprop ro.build.version.sdk | tr -d '\r')
 case $dev_sdk in ''|*[!0-9]*) dev_sdk=28 ;; esac
+
+# TclAppBoot is TCL firmware. Do not apply its app-ops to another vendor's TV.
+manufacturer=$(sh_ getprop ro.product.manufacturer | tr -d '\r')
+tcl=0
+case $(printf '%s' "$manufacturer" | tr '[:upper:]' '[:lower:]') in
+  *tcl*) tcl=1 ;;
+esac
 
 # Fire OS 6's `settings` command silently drops writes to enabled_accessibility_services
 # (exit code 0, value unchanged); the settings content provider still takes them.
@@ -69,76 +78,92 @@ set_guard() {
   trap - EXIT INT TERM
 }
 
-sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'
-  else shasum -a 256 "$1" | awk '{print $1}'; fi
+# TCL's TclAppBoot refuses to bind an accessibility service until the app has the
+# AUTO_START app-op. Android 11+ also refuses the Guard's alarm launch unless the app
+# is exempt (SYSTEM_ALERT_WINDOW). AppOps writes are batched for up to 30 minutes, so
+# flush them: a reboot before the batch is written loses the grants.
+grant_appop() {
+  local op=$1 got
+  got=$(sh_ appops get "$PKG" "$op" 2>/dev/null | tr -d '\r') || true
+  if [[ $got == *": allow"* ]]; then
+    printf 'appops: %-22s allow (already)\n' "$op"
+    return 0
+  fi
+  sh_ appops set "$PKG" "$op" allow >/dev/null || {
+    echo "error: could not grant $op to $PKG" >&2
+    exit 1
+  }
+  got=$(sh_ appops get "$PKG" "$op" 2>/dev/null | tr -d '\r') || true
+  [[ $got == *": allow"* ]] || {
+    echo "error: $op is not allow after setting it (${got:-no value})" >&2
+    exit 1
+  }
+  printf 'appops: %-22s allow\n' "$op"
+}
+
+flush_appops() {
+  local out
+  out=$(sh_ appops write-settings 2>&1) || {
+    echo "error: appops write-settings failed: ${out:-no reason given}" >&2
+    exit 1
+  }
+  case $out in
+    *ritten*) printf 'appops: %s\n' "$out" ;;
+    *) echo "error: appops write-settings did not confirm the write: ${out:-no output}" >&2
+       exit 1 ;;
+  esac
 }
 
 if [[ $mode == undo ]]; then
   # force-stop also keeps the Fire OS 6 Keeper from restarting at the next boot.
   sh_ am force-stop $PKG >/dev/null 2>&1 || true
   sh_ appops set $PKG GET_USAGE_STATS default >/dev/null 2>&1 || true
+  if [[ $tcl == 1 ]]; then
+    sh_ appops set $PKG AUTO_START default >/dev/null 2>&1 || true
+    sh_ appops set $PKG SYSTEM_ALERT_WINDOW default >/dev/null 2>&1 || true
+    sh_ appops write-settings >/dev/null 2>&1 \
+      || echo "note: could not flush the AppOps resets; they will not survive a reboot" >&2
+  fi
   set_futurity off
   set_guard ""
   sh_ dumpsys deviceidle whitelist -$PKG >/dev/null 2>&1 || true
+  if installed com.google.android.apps.tv.launcherx; then
+    sh_ cmd package set-home-activity com.google.android.apps.tv.launcherx/.home.HomeActivity >/dev/null 2>&1 || true
+  fi
   sh_ am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1 || true
-  echo "HOME handed back to Amazon's launcher (dumbtv home stays installed: adb uninstall $PKG)"
+  echo "HOME handed back to the stock launcher (dumbtv home stays installed: adb uninstall $PKG)"
   exit 0
 fi
 
 build_apk() {
-  ./build.sh
+  echo "building dumbtv home $VERSION from source"
+  ./build.sh || { echo "error: build failed; fix the build before installing" >&2; exit 1; }
   APK=build/dumbtv-home.apk
 }
 
-# adb ends its output with a blank line, so take the line that carries the result.
+# adb ends its output with a blank line, so take the line that carries the result
+# while keeping the full output for the failure message.
 install_apk() {
-  out=$(adb_ install -r "$APK" 2>&1 | grep -m1 -E 'Success|Failure|failed' || true)
+  out=$(adb_ install -r "$APK" 2>&1) || true
+  result=$(printf '%s\n' "$out" | grep -m1 -E 'Success|Failure|failed' || true)
 }
 
-if [[ $mode == build ]]; then
-  build_apk
-else
-  mkdir -p build
-  APK=build/dumbtv-home-$VERSION.apk
-  if [[ ! -f $APK || $(sha256 "$APK") != "$APK_SHA256" ]]; then
-    echo "downloading dumbtv home $VERSION"
-    # --retry-all-errors: GitHub's release CDN sometimes resets the first connection.
-    curl -fL --retry 4 --retry-delay 3 --retry-all-errors --connect-timeout 20 --progress-bar \
-      -o "$APK.part" "$APK_URL" || { echo "error: could not download $APK_URL" >&2; exit 1; }
-    mv "$APK.part" "$APK"
-  fi
-  got=$(sha256 "$APK")
-  [[ $got == "$APK_SHA256" ]] || { echo "error: checksum mismatch for $APK (got $got) — not installing" >&2; exit 1; }
-  echo "checksum ok"
-fi
-
+build_apk
 install_apk
-# Releases up to 1.1 were built for Android 9+. On Fire OS 6 (sdk 25) fall back to a
-# source build; the default build already targets sdk 25.
-if [[ $mode == release && $out == *INSTALL_FAILED_OLDER_SDK* ]]; then
-  echo "release $VERSION needs a newer Android than sdk $dev_sdk, building from source"
-  mode=build
-  build_apk
-  install_apk
-fi
-case $out in
+case $result in
   *Success*) ;;
   *INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
-    echo "error: the installed dumbtv home was signed with a different key (release vs your own build)." >&2
-    if [[ $mode == release ]]; then
-      echo "  it is probably your own build: run ./launcher/install.sh --build instead" >&2
-    else
-      echo "  it is probably the release: this build's key cannot update it." >&2
-    fi
-    echo "  Replacing it means uninstalling it (adb uninstall $PKG), which deletes its settings;" >&2
-    echo "  on Fire OS 8 they cannot be backed up over adb first." >&2
+    echo "error: the installed dumbtv home was signed with a different key." >&2
+    echo "  this installer signs with tcl/glass/release.keystore, so an APK built with" >&2
+    echo "  another key cannot be updated in place. Replacing it means uninstalling it" >&2
+    echo "  (adb uninstall $PKG), which deletes its settings." >&2
     exit 1 ;;
-  *) echo "error: adb install failed: $(printf '%s' "$out" | tail -1)" >&2; exit 1 ;;
+  *) echo "error: adb install failed: $(printf '%s\n' "$out" | tail -1)" >&2; exit 1 ;;
 esac
 echo "installed $PKG"
 
-sh_ dumpsys deviceidle whitelist +$PKG >/dev/null
+sh_ dumpsys deviceidle whitelist +$PKG >/dev/null \
+  || echo "note: could not whitelist $PKG from battery optimization" >&2
 
 # Fire OS 6.7 refuses third-party accessibility services (A11yAuthorizer), so the Guard
 # cannot bind there. Keeper watches Amazon's home through UsageStats and calls
@@ -170,15 +195,38 @@ if [[ $dev_sdk -lt 28 ]]; then
 fi
 
 sh_ cmd package set-home-activity $PKG/.Home >/dev/null 2>&1 || true
+
+if [[ $tcl == 1 ]]; then
+  # A freshly installed package is stopped; Android will not bind a stopped app's
+  # accessibility service. Start it once, then grant the app-ops TclAppBoot and the
+  # alarm-based Guard launch need.
+  start_home $PKG/.Home
+  grant_appop AUTO_START
+  grant_appop SYSTEM_ALERT_WINDOW
+  flush_appops
+else
+  echo "note: $manufacturer is not TCL; skipping the TCL AUTO_START/SYSTEM_ALERT_WINDOW grants" >&2
+fi
+
 set_futurity on
+if [[ $tcl == 1 ]]; then
+  futurity=$(if [[ $dev_sdk -ge 31 ]]; then config_futurity get; else constants_futurity get; fi)
+  [[ $futurity == 0 ]] || {
+    echo "error: alarm min_futurity is '${futurity:-unset}', expected 0; HOME would be blocked or delayed" >&2
+    exit 1
+  }
+  printf 'alarm: min_futurity=0\n'
+fi
+
 set_guard $GUARD
 sleep 2
-# The setting alone proves nothing: Fire OS decides whether the service is bound. On
-# Fire OS 6.7 its A11yAuthorizer refuses services from packages Amazon does not trust.
-# The dump names the service by its label, not its package, so match the label inside the
-# current user's bound-services section (same parser verify.sh uses). Right after a fresh
-# install a Fire TV Cube took about 8 s to bind it.
-source ../scripts/accessibility.sh
+# The setting alone proves nothing: the TV decides whether the service is bound. Fire OS
+# 6.7's A11yAuthorizer refuses services from packages Amazon does not trust; TCL's
+# TclAppBoot refuses a service without AUTO_START. The dump names the service by its
+# label, not its package, so match the label inside the current user's bound-services
+# section (same parser verify.sh uses). Right after a fresh install a Fire TV Cube took
+# about 8 s to bind it.
+source ../../scripts/accessibility.sh
 user=$(sh_ am get-current-user | tr -d '\r')
 bound=0
 for _ in $(seq 1 15); do
@@ -186,18 +234,24 @@ for _ in $(seq 1 15); do
   sleep 1
 done
 if [[ $bound == 0 ]]; then
-  echo "error: Fire OS did not bind the HOME guard ($GUARD)." >&2
+  echo "error: the TV did not bind the HOME guard ($GUARD)." >&2
   denied=$(sh_ logcat -d -b all | grep A11yAuthorizer | grep -c "$PKG" || true)
   if [[ ${denied:-0} -gt 0 ]]; then
     echo "  this build only runs accessibility services Amazon trusts (FireOSFwk A11yAuthorizer)," >&2
     echo "  so HOME cannot be taken over here. dumbtv home stays installed as a normal app;" >&2
     echo "  remove it with: adb uninstall $PKG" >&2
   fi
+  tcl_denied=$(sh_ logcat -d -b all | grep -c "TclAppBoot.*$PKG" || true)
+  if [[ ${tcl_denied:-0} -gt 0 ]]; then
+    echo "  TCL's TclAppBoot refused the service; check that AUTO_START is allow for $PKG." >&2
+  fi
   set_futurity off
   set_guard ""
   exit 1
 fi
-start_home $PKG/.Home
+if [[ $tcl != 1 ]]; then
+  start_home $PKG/.Home
+fi
 if installed com.spocky.projengmenu; then
   echo "note: Projectivy is still installed but no longer used — adb uninstall com.spocky.projengmenu"
 fi

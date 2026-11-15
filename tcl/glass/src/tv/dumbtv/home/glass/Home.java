@@ -30,6 +30,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -70,6 +71,8 @@ public final class Home extends Activity {
     private TvInputManager tv;
     private int applied = -1, appsGeneration;
     private boolean resumed, landed, unlockOpened;
+    /** A HOME press is waiting for the drawn screen, so the first app gets the focus. */
+    private boolean home;
     private FrameLayout root;
     private ImageView wall;
     private View shade;
@@ -205,6 +208,7 @@ public final class Home extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        home = isHome(getIntent());
         Ui.init(this);
         Future<List<Item>> catalog = io.submit(() -> Catalog.apps(this));
         cfg = Config.get(this);
@@ -266,6 +270,7 @@ public final class Home extends Activity {
         f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
         registerReceiver(time, f);
         tick();
+        if (home) focusHome();
     }
 
     @Override
@@ -314,6 +319,7 @@ public final class Home extends Activity {
         super.onNewIntent(intent);
         if (moving != null) stopMoving();
         if (resumed) focusFirst();
+        else if (isHome(intent)) home = true;
     }
 
     @Override
@@ -777,7 +783,10 @@ public final class Home extends Activity {
             if (Catalog.APPS.equals(row.kind) && !it.artRequested) loadArt(it);
         }
         row.setVisible(!shown.isEmpty());
-        if (restore >= 0) {
+        if (home) {
+            // A HOME press wins over the restored tile: the first app is the point of it.
+            focusFirst();
+        } else if (restore >= 0) {
             target.getChildAt(restore).requestFocus();
         } else if (keep != null && target.getChildCount() > 0) {
             target.getChildAt(0).requestFocus();
@@ -895,8 +904,31 @@ public final class Home extends Activity {
         View first = apps.tiles().getChildAt(0);
         if (first == null) first = inputs.tiles().getChildAt(0);
         landed = apps.tiles().getChildCount() > 0;
-        if (first == null) first = chips.get(0);
-        first.requestFocus();
+        if (first == null && !chips.isEmpty()) first = chips.get(0);
+        if (first != null) first.requestFocus();
+    }
+
+    /** True for the intent a HOME press and the Guard's takeover arrive with. */
+    private static boolean isHome(Intent i) {
+        return i != null && Intent.ACTION_MAIN.equals(i.getAction())
+                && i.hasCategory(Intent.CATEGORY_HOME);
+    }
+
+    /**
+     * Puts the focus on the first app once the screen has been drawn. onResume runs before the
+     * window is attached and the tiles are measured, so a request there is lost on a cold start;
+     * a render that lands later has {@link #home} to go by instead.
+     */
+    private void focusHome() {
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                home = false;
+                if (resumed) focusFirst();
+                return true;
+            }
+        });
     }
 
     private void tick() {
