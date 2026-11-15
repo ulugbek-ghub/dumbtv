@@ -15,6 +15,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.media.tv.TvInputManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -26,6 +27,7 @@ import android.text.Spanned;
 import android.text.format.DateFormat;
 import android.text.style.RelativeSizeSpan;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -100,6 +102,13 @@ public final class Home extends Activity {
     };
 
     private final BroadcastReceiver time = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            tick();
+        }
+    };
+
+    private final BroadcastReceiver localeChange = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
             tick();
@@ -269,6 +278,7 @@ public final class Home extends Activity {
         f.addAction(Intent.ACTION_TIME_CHANGED);
         f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
         registerReceiver(time, f);
+        registerReceiver(localeChange, new IntentFilter(Intent.ACTION_LOCALE_CHANGED));
         tick();
         if (home) focusHome();
     }
@@ -285,6 +295,7 @@ public final class Home extends Activity {
         stopColorAnimation();
         targetColor = 0;
         unregisterReceiver(time);
+        unregisterReceiver(localeChange);
         if (moving != null) stopMoving();
     }
 
@@ -551,7 +562,7 @@ public final class Home extends Activity {
         when.setOrientation(LinearLayout.VERTICAL);
         clock = Ui.text(this, 52, Ui.TEXT, Ui.MEDIUM);
         clock.setLetterSpacing(-0.01f);
-        date = Ui.text(this, 15, Ui.MUTED, Ui.MEDIUM);
+        date = Ui.text(this, 18, Ui.TEXT, Ui.MEDIUM);
         date.setLetterSpacing(0.01f);
         date.setPadding(dp(2), dp(8), 0, 0);
         when.addView(clock);
@@ -569,13 +580,20 @@ public final class Home extends Activity {
 
         apps = new Row(Catalog.APPS, "Apps", column);
 
-        // Pinned Inputs bar: a slightly darker glass strip across the bottom of the screen,
-        // always reachable with one D-pad press instead of scrolling past every app.
+        // Pinned Inputs bar: a glass strip across the bottom of the screen, gradient from
+        // transparent at the top edge to dark at the bottom, with a subtle top highlight line.
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setClipChildren(false);
         bar.setClipToPadding(false);
-        bar.setBackgroundColor(0x40000000);
+        GradientDrawable barBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {0x00000000, 0x40000000});
+        barBg.setShape(GradientDrawable.RECTANGLE);
+        bar.setBackground(barBg);
+        View barTop = new View(this);
+        barTop.setBackgroundColor(0x1AFFFFFF);
+        bar.addView(barTop, new LinearLayout.LayoutParams(MATCH, dp(1)));
         bar.setPadding(0, dp(2), 0, dp(10));
         inputs = new Row(Catalog.INPUTS, "Inputs", bar);
         // Sits on the Inputs title line, on the right: one press away from the pinned bar.
@@ -650,6 +668,9 @@ public final class Home extends Activity {
             Ui.focusStyle(c, accent, 0x14FFFFFF, dp(18));
             c.setVisibility(locked() ? View.GONE : View.VISIBLE);
         }
+        // Clear RAM gets a smaller, subtler style to set it apart from navigation chips.
+        Ui.focusStyle(ram, accent, 0x20000000, dp(12));
+        ram.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         meter.setVisibility("on".equals(cfg.get(Config.MEMORY)) ? View.VISIBLE : View.GONE);
         meter.setAccent(accent);
         render(apps);
@@ -944,12 +965,34 @@ public final class Home extends Activity {
             clock.append(half);
         }
         Locale locale = Locale.getDefault();
-        date.setText(DateFormat.format(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), now));
+        CharSequence raw = DateFormat.format(
+                DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), now);
+        date.setText(capitalize(raw, locale));
         if (meter.getVisibility() == View.VISIBLE) {
             meter.update((android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE));
         }
         // hourly and time-of-day rotations change while the screen stays open; a no-op otherwise
         background();
+    }
+
+    /** Capitalises the first letter of each word in {@code text}, respecting {@code locale}. */
+    private static CharSequence capitalize(CharSequence text, Locale locale) {
+        if (text == null || text.length() == 0) return text;
+        StringBuilder sb = new StringBuilder(text.length());
+        boolean nextUpper = true;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c) || c == ',' || c == '.' || c == '-' || c == '/' || c == '(' || c == ')') {
+                nextUpper = true;
+                sb.append(c);
+            } else if (nextUpper) {
+                sb.append(Character.toUpperCase(c));
+                nextUpper = false;
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private void background() {
