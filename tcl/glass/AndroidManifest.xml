@@ -17,6 +17,9 @@
     <!-- Home's Clear RAM button: kill background processes of apps nobody is using. -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
+    <!-- Weather fetch from Open-Meteo API for the home screen. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Android 11 and later refuse a background activity start, even one sent by
          system_server from an alarm, unless the app is exempt. Google TV firmware resolves
          HOME to its own launcher whatever the Android HOME role says, so Guard replaces it

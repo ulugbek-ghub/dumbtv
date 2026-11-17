@@ -80,6 +80,16 @@ public final class Home extends Activity {
     private View shade;
     private View tint;
     private TextView clock, date;
+    private static final String WEATHER_URL =
+            "https://api.open-meteo.com/v1/forecast"
+            + "?latitude=41.55&longitude=60.63"
+            + "&current=temperature_2m,weather_code"
+            + "&timezone=auto&temperature_unit=celsius";
+    private static final long WEATHER_UPDATE_MS = 1800_000; // 30 min
+    private TextView weather;
+    private double weatherTemp;
+    private int weatherCode = -1;
+    private Runnable weatherRunner;
     private Meter meter;
     private Row apps, inputs;
     private Map<String, Long> recent = new HashMap<>();
@@ -235,6 +245,9 @@ public final class Home extends Activity {
         Keeper.start(this);
         if (tv != null) tv.registerCallback(inputWatch, ui);
         firstApps(catalog, times);
+        // Initial weather fetch; reschedules itself every 30 min
+        weatherRunner = () -> { fetchWeather(); ui.postDelayed(weatherRunner, WEATHER_UPDATE_MS); };
+        ui.post(weatherRunner);
         loadInputs();
     }
 
@@ -301,6 +314,7 @@ public final class Home extends Activity {
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(weatherRunner);
         unregisterReceiver(packages);
         if (tv != null) tv.unregisterCallback(inputWatch);
         io.shutdownNow();
@@ -329,6 +343,10 @@ public final class Home extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (moving != null) stopMoving();
+        // A warm Home is already drawn, so the Guard's relaunch has no enter animation and
+        // onEnterAnimationComplete never fires; drop the cover here so a HOME press does not
+        // sit on a blank screen until the Guard's COVER_MAX_MS fallback.
+        Guard.shown();
         if (resumed) focusFirst();
         else if (isHome(intent)) home = true;
     }
@@ -567,6 +585,10 @@ public final class Home extends Activity {
         date.setPadding(dp(2), dp(8), 0, 0);
         when.addView(clock);
         when.addView(date);
+        weather = Ui.text(this, 16, Ui.TEXT, Ui.MEDIUM);
+        weather.setPadding(dp(2), dp(6), 0, 0);
+        weather.setLetterSpacing(0.01f);
+        when.addView(weather);
         meter = new Meter(this);
         meter.setVisibility(View.GONE);
         LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(WRAP, WRAP);
@@ -578,7 +600,7 @@ public final class Home extends Activity {
         head.addView(chip("Settings", v -> openSettings()));
         column.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        apps = new Row(Catalog.APPS, "Apps", column);
+        apps = new Row(Catalog.APPS, "Ilovalar", column);
 
         // Pinned Inputs bar: a glass strip across the bottom of the screen, gradient from
         // transparent at the top edge to dark at the bottom, with a subtle top highlight line.
@@ -993,6 +1015,65 @@ public final class Home extends Activity {
             }
         }
         return sb.toString();
+    }
+
+    /** Fetches weather from Open-Meteo in a background thread and updates the UI. */
+    private void fetchWeather() {
+        io.execute(() -> {
+            try {
+                java.net.URL url = new java.net.URL(WEATHER_URL);
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(5000);
+                java.io.BufferedReader rd = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(conn.getInputStream()));
+                StringBuilder response = new StringBuilder();
+                String line;
+                while ((line = rd.readLine()) != null) response.append(line);
+                rd.close();
+                conn.disconnect();
+                org.json.JSONObject current = new org.json.JSONObject(response.toString())
+                        .getJSONObject("current");
+                double temp = current.getDouble("temperature_2m");
+                int code = current.getInt("weather_code");
+                ui.post(() -> updateWeather(temp, code));
+            } catch (Exception e) {
+                // Network or parse error – keep the last reading; on first run show nothing.
+                if (weatherCode < 0) ui.post(() -> weather.setVisibility(View.GONE));
+            }
+        });
+    }
+
+    private static final String[][] WEATHER_MAP = {
+        // {weather code range end (exclusive), emoji, description in Uzbek}
+        {"1",  "☀️",  "Ochiq"},
+        {"2",  "🌤️",  "Asosan ochiq"},
+        {"3",  "⛅",  "Qisman bulutli"},
+        {"4",  "☁️",  "Bulutli"},
+        {"49", "🌫️",  "Tuman"},
+        {"56", "🌦️",  "Mayda yomg'ir"},
+        {"66", "🌧️",  "Yomg'ir"},
+        {"78", "❄️",  "Qor"},
+        {"83", "🌧️",  "Yomg'ir"},
+        {"95", "🌦️",  "Yomg'ir"},
+        {"100","⛈️",  "Momaqaldiroq"},
+    };
+    private static int weatherCodeToIndex(int code) {
+        for (int i = 0; i < WEATHER_MAP.length; i++) {
+            if (code < Integer.parseInt(WEATHER_MAP[i][0])) return i;
+        }
+        return 0;
+    }
+
+    private void updateWeather(double temp, int code) {
+        weatherTemp = temp;
+        weatherCode = code;
+        int idx = weatherCodeToIndex(code);
+        weather.setVisibility(View.VISIBLE);
+        weather.setText(WEATHER_MAP[idx][1] + "  " + Math.round(temp) + "°C  " + WEATHER_MAP[idx][2]);
+        // Reschedule the next update
+        ui.removeCallbacks(weatherRunner);
+        if (weatherRunner != null) ui.postDelayed(weatherRunner, WEATHER_UPDATE_MS);
     }
 
     private void background() {

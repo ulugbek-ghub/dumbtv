@@ -87,9 +87,25 @@ public final class Guard extends AccessibilityService {
         Keeper.pause();
     }
 
+    /**
+     * Brings our home to the front as soon as the cover is visible.
+     *
+     * A direct start is allowed at once: the cover is a window the app owns, and TCL also
+     * grants SYSTEM_ALERT_WINDOW, so the "background activity start" check passes. Waiting on
+     * the alarm only ever worked while {@code alarm_manager min_futurity} was 0, and firmware
+     * updates or some reboots reset it to the 5 s default, which left the stock launcher on
+     * screen for seconds after HOME. The alarm is kept as a fallback for the rare case where
+     * the direct start is refused; Home.onResume calls {@link #arrived} and cancels it, so a
+     * working direct launch never fires twice.
+     */
     static void home(Context c) {
-        AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-        alarms.setExact(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime(), launch(c));
+        Intent i = homeIntent(c);
+        try {
+            c.startActivity(i);
+        } catch (RuntimeException e) {
+            AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            alarms.setExact(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime(), launch(c));
+        }
     }
 
     /** Drops a queued launch, so it cannot pull the user back after they opened an app. */
@@ -104,11 +120,15 @@ public final class Guard extends AccessibilityService {
         if (running != null) running.uncover();
     }
 
-    private static PendingIntent launch(Context c) {
-        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+    /** The intent a HOME press would send, marked as a home intent so Home focuses a tile. */
+    private static Intent homeIntent(Context c) {
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                 .setClass(c, Home.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_CANCEL_CURRENT,
+    }
+
+    private static PendingIntent launch(Context c) {
+        return PendingIntent.getActivity(c, 0, homeIntent(c), PendingIntent.FLAG_CANCEL_CURRENT,
                 ActivityOptions.makeCustomAnimation(c, 0, 0).toBundle());
     }
 
