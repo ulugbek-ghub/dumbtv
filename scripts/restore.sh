@@ -14,7 +14,10 @@ restore_list() {
     list_of "$(fos packages.txt)"
     list_of "$(fos alexa.txt)"
     list_of "$(fos user-apps.txt)"
-    printf '%s\n' $REMOVE_EXTRA com.amazon.firetv.youtube
+    # YouTube: Fire OS ships com.amazon.firetv.youtube; Android TV ships
+    # com.google.android.youtube.tv. The loop skips whichever is not installed, so both
+    # are listed and restore works on either platform.
+    printf '%s\n' $REMOVE_EXTRA com.amazon.firetv.youtube com.google.android.youtube.tv
   } | awk 'NF {print $1}' | awk '!seen[$0]++'
 }
 

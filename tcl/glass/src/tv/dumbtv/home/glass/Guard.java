@@ -58,6 +58,13 @@ public final class Guard extends AccessibilityService {
     private static final long COVER_MAX_MS = 1500;
     private static final long REPEAT_MS = 1000;
     private static final long LAUNCH_FALLBACK_MS = 150;
+    /**
+     * How long the alarm fallback waits before firing. It must be longer than a working direct
+     * start takes to reach Home.onResume (about 200 ms here), so arrived() cancels it first.
+     * Arming it for "now" made it fire ~150 ms after the direct start, which launched a second
+     * time and left the cover up until the extra relaunch drew.
+     */
+    private static final long ALARM_FALLBACK_MS = 450;
 
     private static volatile boolean paused;
     private static Guard running;
@@ -94,18 +101,23 @@ public final class Guard extends AccessibilityService {
      * grants SYSTEM_ALERT_WINDOW, so the "background activity start" check passes. Waiting on
      * the alarm only ever worked while {@code alarm_manager min_futurity} was 0, and firmware
      * updates or some reboots reset it to the 5 s default, which left the stock launcher on
-     * screen for seconds after HOME. The alarm is kept as a fallback for the rare case where
-     * the direct start is refused; Home.onResume calls {@link #arrived} and cancels it, so a
-     * working direct launch never fires twice.
+     * screen for seconds after HOME. The alarm is always armed as a fallback; Home.onResume
+     * calls {@link #arrived} and cancels it, so a working direct launch never fires twice.
      */
     static void home(Context c) {
         Intent i = homeIntent(c);
         try {
-            c.startActivity(i);
-        } catch (RuntimeException e) {
-            AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-            alarms.setExact(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime(), launch(c));
+            // No transition animation: the cover already hides the stock launcher, so the default
+            // TV app transition only delays focus by ~300 ms. The alarm path uses the same.
+            c.startActivity(i, ActivityOptions.makeCustomAnimation(c, 0, 0).toBundle());
+        } catch (RuntimeException ignored) {
         }
+        // Arm the alarm as a delayed fallback: if the direct start worked, Home resumes first
+        // and arrived() cancels this before it fires, so there is no second launch. If the
+        // direct start was silently refused, this still brings Home up half a second later.
+        AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        alarms.setExact(AlarmManager.ELAPSED_REALTIME,
+                SystemClock.elapsedRealtime() + ALARM_FALLBACK_MS, launch(c));
     }
 
     /** Drops a queued launch, so it cannot pull the user back after they opened an app. */

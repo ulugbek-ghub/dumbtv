@@ -80,11 +80,6 @@ public final class Home extends Activity {
     private View shade;
     private View tint;
     private TextView clock, date;
-    private static final String WEATHER_URL =
-            "https://api.open-meteo.com/v1/forecast"
-            + "?latitude=41.55&longitude=60.63"
-            + "&current=temperature_2m,weather_code"
-            + "&timezone=auto&temperature_unit=celsius";
     private static final long WEATHER_UPDATE_MS = 1800_000; // 30 min
     private TextView weather;
     private double weatherTemp;
@@ -347,6 +342,9 @@ public final class Home extends Activity {
         // onEnterAnimationComplete never fires; drop the cover here so a HOME press does not
         // sit on a blank screen until the Guard's COVER_MAX_MS fallback.
         Guard.shown();
+        // A warm relaunch may not run onResume (the activity was never paused), so cancel the
+        // Guard's fallback alarm here as well; otherwise it fires and relaunches a second time.
+        Guard.arrived(this);
         if (resumed) focusFirst();
         else if (isHome(intent)) home = true;
     }
@@ -588,6 +586,7 @@ public final class Home extends Activity {
         weather = Ui.text(this, 16, Ui.TEXT, Ui.MEDIUM);
         weather.setPadding(dp(2), dp(6), 0, 0);
         weather.setLetterSpacing(0.01f);
+        weather.setVisibility(View.GONE);
         when.addView(weather);
         meter = new Meter(this);
         meter.setVisibility(View.GONE);
@@ -699,6 +698,11 @@ public final class Home extends Activity {
         render(inputs);
         background();
         tick();
+        // A change to Weather or its coordinates should show at once, not on the next 30-min tick.
+        if (weatherRunner != null) {
+            ui.removeCallbacks(weatherRunner);
+            ui.post(weatherRunner);
+        }
     }
 
     /** Rebuilds the app list, keeping loaded art for every package except {@code changed}. */
@@ -1019,10 +1023,15 @@ public final class Home extends Activity {
 
     /** Fetches weather from Open-Meteo in a background thread and updates the UI. */
     private void fetchWeather() {
+        final String url = weatherUrl();
+        if (url == null) {
+            ui.post(() -> weather.setVisibility(View.GONE));
+            return;
+        }
         io.execute(() -> {
             try {
-                java.net.URL url = new java.net.URL(WEATHER_URL);
-                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
                 java.io.BufferedReader rd = new java.io.BufferedReader(
@@ -1042,6 +1051,19 @@ public final class Home extends Activity {
                 if (weatherCode < 0) ui.post(() -> weather.setVisibility(View.GONE));
             }
         });
+    }
+
+    /**
+     * The Open-Meteo URL for the household's coordinates, or null when weather is off or the
+     * location is unset. The coordinates live in the settings file ({@code weather.lat} and
+     * {@code weather.lon}), so no location is compiled into the app.
+     */
+    private String weatherUrl() {
+        if (!"on".equals(cfg.get(Config.WEATHER))) return null;
+        String lat = cfg.get("weather.lat", ""), lon = cfg.get("weather.lon", "");
+        if (lat.isEmpty() || lon.isEmpty()) return null;
+        return "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
+                + "&current=temperature_2m,weather_code&timezone=auto&temperature_unit=celsius";
     }
 
     private static final String[][] WEATHER_MAP = {

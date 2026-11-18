@@ -74,6 +74,14 @@ final class Config {
     static final Choice CLOCK = new Choice("clock", "Clock", "auto",
             new String[] {"auto", "24h", "12h"},
             new String[] {"System", "24-hour", "12-hour"});
+    /**
+     * Weather under the date, from Open-Meteo. Off by default: the coordinates are the
+     * household's, set with {@code weather.lat}/{@code weather.lon} in the settings file, so
+     * nothing about a location is compiled in. Needs the INTERNET permission.
+     */
+    static final Choice WEATHER = new Choice("weather", "Weather", "off",
+            new String[] {"off", "on"},
+            new String[] {"Hidden", "Shown"});
     /** Free memory under the date, for TVs that are short of it. Shows only; frees nothing. */
     static final Choice MEMORY = new Choice("memory", "Memory meter", "off",
             new String[] {"off", "on"},
@@ -103,7 +111,7 @@ final class Config {
             new String[] {"off", "on"},
             new String[] {"Off", "On"});
 
-    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, CLOCK, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK};
+    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, CLOCK, WEATHER, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK};
 
     /** Folder of wallpapers, next to home.conf, that Background › Image file rotates through. */
     static final String WALLPAPERS = "wallpapers";

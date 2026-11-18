@@ -73,7 +73,9 @@ public final class Options extends Activity {
                 + "\nOn Fire OS 8 adb cannot reach that folder; use /sdcard/Android/media/"
                 + getPackageName() + "/ instead"
                 + "\nAdaptive wallpaper tint shows graphite until you add a wallpaper"
-                + "\nNo internet permission. No tracking, no ads, no accounts.");
+                + "\nWeather is off by default; to show it, set weather=on and weather.lat/weather.lon"
+                + " in that file. It uses only the INTERNET permission, to call Open-Meteo."
+                + "\nNo tracking, no ads, no accounts.");
         list.addView(about);
 
         setContentView(scroll);

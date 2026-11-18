@@ -285,6 +285,13 @@ public final class Home extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (moving != null) stopMoving();
+        // A warm Home is already drawn, so the Guard's relaunch has no enter animation and
+        // onEnterAnimationComplete never fires; drop the cover here so a HOME press does not
+        // sit on a blank screen until the Guard's COVER_MAX_MS fallback.
+        Guard.shown();
+        // A warm relaunch may not run onResume (the activity was never paused), so cancel the
+        // Guard's queued launch here too.
+        Guard.arrived(this);
         if (resumed) focusFirst();
         else if (isHome(intent)) home = true;
     }

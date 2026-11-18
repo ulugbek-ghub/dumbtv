@@ -31,6 +31,7 @@ STORE_APPS = ["com.netflix.ninja", "com.amazon.firetv.youtube", "org.videolan.vl
 
 class DebloatTest(unittest.TestCase):
     AMAZON_DREAM = "com.amazon.ftv.screensaver/.app.services.ScreensaverService"
+    report = []
 
     def run_debloat(self, conf="", *flags, basic_dream=True):
         packages = {p: {"system": True, "enabled": True} for p in CLEANUP + ALEXA + USER_APPS}
@@ -61,7 +62,7 @@ class DebloatTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             commands = log.read_text().splitlines()
             report = tmp / "report" / "debloat.txt"
-            self.report = report.read_text().splitlines() if report.exists() else None
+            self.report = report.read_text().splitlines() if report.exists() else []
         disabled = {c.split()[-1] for c in commands if c.startswith("pm disable-user")}
         uninstalled = {c.split()[-1] for c in commands if c.startswith("pm uninstall")}
         settings = [c for c in commands if c.startswith("settings put")]
@@ -70,7 +71,7 @@ class DebloatTest(unittest.TestCase):
     def test_the_log_goes_to_the_report_folder_given(self):
         # A test run must never overwrite the owner's real report/debloat.txt.
         self.run_debloat()
-        self.assertIsNotNone(self.report, "debloat.txt was not written to REPORT")
+        self.assertTrue(self.report, "debloat.txt was not written to REPORT")
         self.assertTrue(any(line.endswith("\tdisabled") for line in self.report))
 
     def test_default_touches_no_app(self):
