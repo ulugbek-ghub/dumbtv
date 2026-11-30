@@ -6,13 +6,16 @@ A home screen for Fire TV that does one job: show your apps and your HDMI inputs
   <img src="../docs/assets/screens/home.png" alt="dumbtv home: a clock, an Apps row and an Inputs row" width="720">
 </p>
 
-- **54 KB.** Plain Java and Android views. No AndroidX, Kotlin, Compose, Play
+- **116 KB.** Plain Java and Android views. No AndroidX, Kotlin, Compose, Play
   Services or any other library.
 - **No network.** There is no `INTERNET` permission, so Android will not let it
   open a connection.
-- **No permissions on Fire OS 7 and 8.** It declares three (usage access, task
-  order, boot completed), each limited to Android 8.1 and earlier, for the Fire OS 6
-  Keeper below. Check: `aapt2 dump permissions dumbtv-home.apk`.
+- **One permission on Fire OS 7 and 8: run at startup.** personalDNSfilter only
+  takes a restart request from an app holding it, and dumbtv home uses it for
+  nothing else: when Android kills the filter under memory pressure, dumbtv home
+  starts it again (on HOME, at boot and every 15 minutes). Fire OS 6 adds usage
+  access and task order for the Keeper below, both limited to Android 8.1 and
+  earlier. Check: `aapt2 dump permissions dumbtv-home.apk`.
 - **No ads, no recommended rows, no account, no analytics, no update checks.**
 - About 60–70 MB of memory with the home screen showing, about 37 MB while an app
   plays (measured on a Fire TV Edition television with 1.4 GB of RAM).
@@ -39,7 +42,7 @@ Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
 | Remote | Does |
 |---|---|
 | OK | open the app, or switch to the input |
-| Hold OK, or ☰ Menu | Move, Rename, Hide, App info |
+| Hold OK, or ☰ Menu | Move, Rename, Icon (with an icon pack chosen), Hide, App info |
 | With Child lock on: hold ☰ Menu for 3 s | Options |
 | Move mode | ◀ ▶ moves the tile, ▲ ▼ moves it a line in the grid, any other key drops it |
 | Up from the top row | Options and Settings |
@@ -48,6 +51,14 @@ Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
 | On an input: ☰ Menu | show the input's name again |
 | Hold HOME | Fire OS quick menu (Amazon's, unchanged) |
 
+**Settings on Fire OS 6** opens a short list, because Amazon's own settings page draws its first row
+off the top of the screen there (#77). The list has the sections an app other than Amazon's may open
+directly: Notifications, Network, Applications, Equipment Control, Controllers & Bluetooth Devices
+and Device & Software. Any of them the TV lacks is left out. Below them, **All settings…** opens
+Amazon's settings row for the rest (Display & Sounds, Preferences, Accessibility and more), which need
+Amazon's own signature to open. Like Options › Open Amazon's home screen, that stays on Amazon's home until
+you open an app. On Fire OS 7 and 8 the Settings button opens Amazon's settings page as before.
+
 **Options** cycles each setting with ◀ ▶ or OK:
 
 | Setting | Choices |
@@ -55,7 +66,9 @@ Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
 | Accent | white, blue, cyan, green, amber, red, pink, violet |
 | Tiles | small, medium, large |
 | Layout | rows, or a grid that wraps to as many columns as fit |
+| Home position | top (default), bottom: the clock, Options and Settings stay at the top and the rows (with the library banner) move down to the bottom edge, leaving the middle of the screen to the background. Rows that fill the screen anyway stay where they are and scroll as with top |
 | App order | your order, or recently used: the apps row re-sorts on each return home, newest first. It counts apps opened from dumbtv home, plus apps opened any other way (voice, another app) on Fire OS 6, where the launcher already has usage access. Apps never opened keep your order after the rest |
+| All apps section | hidden (default), shown: a separate alphabetical list of every launchable app below your pinned apps. Child lock hides this section |
 | App names | on focus, always, never |
 | Clock | system, 24-hour, 12-hour |
 | Memory meter | hidden, shown: free memory under the date, with a bar of what is in use; amber, with "running low", when Android reports low memory or under 15% is free. It only shows the numbers: it closes and frees nothing, and needs no permission |
@@ -64,10 +77,36 @@ Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
 | Background | black, graphite, midnight, image, adaptive, adaptive tint |
 | Image dim, wallpaper rotation | for image backgrounds |
 | Child lock | off, on: hides Options and Settings and turns off Hold OK and ☰ Menu on tiles, so the home screen only opens apps and inputs (see below) |
+| App tile style | original (default), Afterglow: uppercase names inside the tile, a brand-color fade into black, a grayscale installed app icon in the corner, and a thin focus border |
+| Chip style | text (default), icons: Options and Settings become round icon buttons whose knobs and gear hub take the accent color; the name shows next to the icon while it has the focus |
+| Library banner | shown (default), hidden. It only appears once a library folder holds titles (see below) |
+| Icon pack | off, or an installed icon pack; reads "None installed" until one is ([Icon packs](#icon-packs)) |
 
 Below them: Next wallpaper, which apps and inputs appear on the home screen, a
-reset for order, names and hidden tiles, and **Open Amazon's home screen**. Apps
+reset for order, names, picked icons and hidden tiles, and **Open Amazon's home screen**. Apps
 without a TV banner, like the Appstore, start hidden; tick them to add them.
+
+**All apps** is optional. Turn on Options › All apps section to keep the current
+Apps section as **Pinned apps** and add **All apps** below it, in either rows or
+grid layout. The full list includes unpinned apps and apps without TV banners;
+apps with no launcher entry are not listed. Hold OK or press Menu on an app there
+to Pin or Unpin it, Rename it, or open App info. The full list stays alphabetical;
+your custom or recently-used order applies to pinned apps only. Options › Apps on
+home screen still selects those pins. Turning the section off preserves them.
+
+Up and down move between nonempty sections and remember a separate focused tile
+in each. Back and HOME return to the first pinned app, or the first app in All
+apps if nothing is pinned. Child lock hides All apps and disables tile menus, so
+apps hidden from the pinned section stay hidden from this screen while it is locked.
+
+**Afterglow** changes app tiles only, in both rows and grid layouts. Select it in
+Options or set `tile_style=afterglow` in `home.conf`. The name remains visible inside
+each tile regardless of the App names setting; input tiles are unchanged.
+Known apps use locally defined colors; other apps use the selected accent.
+Corner icons come from installed apps, so no brand-logo files or downloads are
+needed. Missing icons still leave the name visible. Switching back to Original
+restores the normal banners and App names behavior. Background and layout remain
+separate choices.
 
 | Grid layout | Adaptive background | Adaptive tint |
 |---|---|---|
@@ -104,6 +143,59 @@ Settings button where it has one, still work. A PIN on dumbtv's buttons would le
 those doors open just the same. Fire OS has its own Parental Controls
 under Settings › Preferences, which use your Amazon PIN; dumbtv leaves them alone.
 
+## Icon packs
+
+dumbtv home can show your apps with the pictures of an installed icon pack: TV icon
+packs in the ADW/Nova format, like those made for launchers such as Projectivy.
+Nothing changes until you install one; dumbtv itself ships and downloads no icons.
+
+1. Install the pack, for example with Downloader or `adb install`.
+2. Pick it under **Options › Icon pack**. Until a pack is installed, the row reads
+   "None installed".
+
+Each app then gets the pack's picture, found by the app's activity, then its package,
+then a picture named after the app (`YouTube` → `youtube`). That last step finds icons
+in TV packs mapped for Google TV package names, which Fire TV apps do not share. Apps
+the pack has nothing for keep their own art. The pack's banners fill the tile.
+
+**One app's icon.** Hold OK (or press ☰ Menu) on its tile and pick **Icon**. The picker
+shows every icon of the chosen pack, those named like the app first; type in the filter
+to narrow it down. **Automatic** goes back to the pack's choice; **App's own picture**
+keeps the app's art. The choice is saved in `home.conf` as
+`icon.<package>=<pack>/<icon>`.
+
+**Switching packs.** A picked icon belongs to its pack and only counts while that pack
+is chosen. Pick another pack, or Off, and every tile follows it; nothing needs fixing by
+hand. Go back to the first pack and its picked icons return. If the chosen pack is
+uninstalled, the tiles show their own art and the row shows Off until it is installed
+again.
+
+**What a pack is.** An app that answers a launcher's theme request
+(`org.adw.launcher.THEMES` or `com.novalauncher.THEME`) and carries an appfilter, the
+list that maps apps to its pictures. Both are needed: themes and wallpaper apps answer
+the request too, but have no appfilter.
+
+**Nothing of the pack runs.** dumbtv home only reads its pictures, and still has no
+internet permission. You never need to open the pack's own app, and you can switch it
+off; its pictures still work:
+
+```sh
+adb shell pm disable-user --user 0 <pack package>
+```
+
+The icons are the pack author's, under the pack's licence.
+
+## Languages
+
+dumbtv home follows the TV's language: English, German, Italian and Spanish so far.
+Any other language, and any string a translation lacks, shows in English.
+
+To add one, copy `res/values/strings.xml` to `res/values-<code>/strings.xml` (for
+example `values-fr`) and translate the text between the tags. Leave out `app_name` and
+`guard_label`: `scripts/accessibility.sh` finds the HOME service by that label, so it
+stays English. Keep `%s` and `%d` as they are, and keep option values short, since they
+share a row with their name.
+
 ## The settings file
 
 Everything lives in one text file on the TV:
@@ -119,8 +211,12 @@ accent=blue
 tiles=medium
 # rows grid
 layout=rows
+# top bottom
+position=top
 # custom recent (recent = newest first; the history stays in the app's private storage)
 order=custom
+# off on (Child lock hides this section)
+all_apps=off
 # focus always never
 labels=focus
 # auto 24h 12h
@@ -139,6 +235,9 @@ dim=40
 rotate=off
 # off on
 lock=off
+# off, or an installed icon pack's package
+icon_pack=off
+icon.com.stremio.one=com.example.iconpack/stremio
 apps.order=com.amazon.firetv.youtube,org.videolan.vlc
 apps.hide=org.videolan.vlc
 apps.show=com.amazon.venezia
@@ -153,6 +252,19 @@ Comments go on their own line. Back it up with `adb pull`, restore it with
 
 No permission is needed: the launcher reads its own folder.
 
+The quickest way, on any Fire OS, is `scripts/wallpaper.sh` from the computer. It crops
+each image to the TV's screen and scales it to its size when ImageMagick (`magick`) is
+installed, pushes the images to the media folder below, and turns the image background
+on:
+
+```sh
+./scripts/wallpaper.sh ~/Pictures/*.jpg                              # one or several
+./scripts/wallpaper.sh --rotate hourly --dim 20 --shuffle *.png      # rotate in a random order
+./scripts/wallpaper.sh --replace --crop top portrait.jpg             # drop the old ones first
+```
+
+By hand:
+
 - **One wallpaper:** push it as `wallpaper.jpg` (or `.jpeg`, `.png`, `.webp`) into
   the folder above and set `background=image`.
 - **Several:** push them into a `wallpapers/` subfolder, with any names, and pick a
@@ -162,6 +274,41 @@ No permission is needed: the launcher reads its own folder.
 adb shell mkdir -p /sdcard/Android/data/tv.dumbtv.home/files/wallpapers
 adb push *.jpg /sdcard/Android/data/tv.dumbtv.home/files/wallpapers/
 ```
+
+### Library banner
+
+A wide banner above the apps row for a few titles the owner picks: the picture
+cross-fades to the next title every 8 seconds with a slow zoom. Up from the apps row
+selects it, ◀ ▶ steps through the titles and OK opens the title in its app. Nothing is
+downloaded: the pictures and the list are pushed from a computer, like wallpapers.
+
+`library/library.conf` in the settings folder lists one title per line, and the
+pictures sit beside it:
+
+```
+# image | title | app package | deep link (optional) | key=value extras (optional)
+castle.jpg   | Castle   | com.hulu.plus     | https://www.hulu.com/series/castle-30fb4e12-5a72-4fe6-85ff-ddb5e88d1a65
+seinfeld.jpg | Seinfeld | com.netflix.ninja | https://www.netflix.com/title/70153373
+```
+
+- The deep link is sent to that app only. When the app does not answer it, the app
+  opens on its own home screen. Lines whose picture is missing, or whose app is not
+  installed, are skipped.
+- Links that open the title's page, checked on a Fire TV Stick (AFTSSS, Fire OS 7):
+  Netflix `https://www.netflix.com/title/<id>`, Hulu `https://www.hulu.com/series/<slug-id>`,
+  HBO Max `https://play.hbomax.com/show/<id>` and `/movie/<id>` (the id from an
+  hbomax.com address), Paramount+ `https://www.paramountplus.com/shows/<name>/` and
+  `/movies/video/<id>/`. `adb shell cmd package resolve-activity -a
+  android.intent.action.VIEW -d <link> <package>` shows whether an app takes a link.
+- Wide pictures work best; the banner crops to about 3.8 : 1. Only the picture on
+  screen and the one fading in are held in memory.
+
+`scripts/library.sh [--dry-run] [-y] <folder>` takes a folder with `library.conf` and
+the pictures, crops each picture to the banner (with ImageMagick where it is installed,
+else `sips` on macOS, else not at all; an optional `crop.conf` of `image fraction` lines
+moves the crop, 0 top to 1 bottom), asks before it replaces the TV's library folder, and
+returns to the home screen so the banner reloads. Pictures must sit beside
+`library.conf`; a name with a `/` is skipped.
 
 ### Fire OS 8: where adb can write
 
@@ -185,6 +332,15 @@ Wallpapers are read from both folders, in name order. A settings file pushed the
 is applied once, the next time the home screen comes back, and wins over what the TV
 has; what was applied is remembered, so the same push is not applied twice and a
 later change in Options is not overwritten by it.
+
+To back the settings up there, pick Options › Export settings for adb pull. It
+writes a copy named `home-export.conf`, which the launcher never reads, so it is
+not taken for a push. Push it back as `home.conf` to restore it:
+
+```sh
+adb pull /sdcard/Android/media/tv.dumbtv.home/home-export.conf home.conf
+adb push home.conf /sdcard/Android/media/tv.dumbtv.home/home.conf
+```
 
 `rotate=daytime` matches wallpapers to the time of day by name: `morning` or `day`
 (06:00 to 13:00), `afternoon` or `evening` (13:00 to 20:00), `night` (the rest), as
@@ -280,10 +436,15 @@ Delete both to stop.
 | `src/.../Input.java` | the built-in input screen (`TvView`) |
 | `src/.../Config.java` | reads and writes `home.conf` |
 | `src/.../Options.java` | the settings screen |
+| `src/.../IconPack.java` | finds installed icon packs and reads their pictures |
+| `src/.../IconPicker.java` | the screen that picks one app's icon |
+| `src/.../IconMatch.java` | the icon pack text rules, kept free of Android for the host test |
 | `src/.../Ui.java` | shared colours, text and sizes |
 | `src/.../Guard.java` | the Fire OS 7 and 8 HOME takeover |
 | `src/.../Keeper.java` | the Fire OS 6 HOME takeover |
 | `src/.../Recent.java` | when each app was last opened, for App order › Recently used |
+| `src/.../Hero.java` | the library banner: cross-fade, slow zoom, ◀ ▶ and OK |
+| `src/.../Library.java` | reads `library/library.conf` and opens a title in its app |
 | `src/.../BootReceiver.java` | restarts the Keeper after a boot or an update |
 | `build.sh` | aapt2, javac, d8, zipalign, apksigner |
 | `install.sh` | download and checksum (or `--build`), install, HOME hook, `--undo` |
@@ -291,6 +452,10 @@ Delete both to stop.
 | `release-check.sh` | checks that the version, the built APK and the GitHub release agree |
 | `tests/FocusColorTest.java` | host-side test for `FocusColor`, run by CI |
 | `tests/RecentTest.java` | host-side test for the Recently used order, run by CI |
+| `tests/LibraryTest.java` | host-side test for `library.conf` parsing, run by CI |
+| `tests/ConfigTest.java` | file import and failed-write recovery tests, run by CI |
+| `tests/AppSectionsTest.java` | pinned and All apps selection tests, run by CI |
+| `tests/IconMatchTest.java` | host-side test for the icon pack text rules, run by CI |
 
 ## Releasing
 

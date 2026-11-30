@@ -52,12 +52,24 @@ cleanup_list() {
 # Prime Video and Alexa need some of those hosts, so the owner's answers decide.
 compose_blocklist() {
   {
-    grep -v '^#' "$1"
+    tr -d '\r' < "$1" | grep -v '^#'
     list_of "$DATA/blocklists/extra-hosts.txt"
     if [[ $ALEXA == 0 ]]; then list_of "$DATA/blocklists/alexa-hosts.txt"; fi
   } | awk 'NF' | if [[ $PRIME == 1 ]]; then
     grep -viE 'aiv-delivery|aiv-cdn|^device-messaging-na\.amazon\.com$' || true
   else cat; fi
+}
+
+# The downloaded tracker feed $1 is fit to push: at least FEED_MIN entries, every one a
+# domain name. A captive portal or CDN error page can arrive as a 200, and pushed as-is it
+# would leave the TV filtering little more than extra-hosts.txt without saying so.
+check_feed() {
+  local n bad
+  n=$(tr -d '\r' < "$1" | grep -v '^#' | awk 'NF' | wc -l | tr -d ' ')
+  bad=$(tr -d '\r' < "$1" | grep -v '^#' | awk 'NF' |
+    grep -vE '^(\*\.)?([A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*$' | head -1)
+  [[ -z $bad ]] || { note "the tracker list has a line that is not a domain: ${bad:0:60}"; return 1; }
+  [[ $n -ge ${FEED_MIN:-50} ]] || { note "the tracker list has only $n entries"; return 1; }
 }
 
 # Hosts verify.sh and the filter's self-test expect to be blocked.
@@ -265,7 +277,8 @@ gateway() {
   [[ -z $gw ]] && gw=$(dev 'getprop dhcp.wlan0.gateway' | tr -d '\r')
   printf '%s' "$gw"
 }
-uid_of()     { dev "dumpsys package $1" | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -1; }
+# Android 14 prints appId= where older releases print userId=.
+uid_of()     { dev "dumpsys package $1" | sed -nE 's/.*(userId|appId)=([0-9]+).*/\2/p' | head -1; }
 present() {
   local out rc=0
   out=$(dev_ok "pm path $1") || rc=$?
@@ -287,12 +300,22 @@ reboot_wait() {
   fi
   note "rebooting the TV"
   adb_reconnect
-  local i before retried=0
+  local i before retried=0 refused=0 told=0
   before=$(boot_id)
   ask_reboot
   sleep "$BOOT_SECONDS"
   for i in $(seq 1 30); do
-    "$ADB" connect "$SERIAL" >/dev/null 2>&1 || true
+    # Some Fire OS 8 TVs come back with ADB debugging switched off: the address answers and
+    # refuses port 5555 (#191, #192). Switching it off and on lets this wait carry on.
+    case $("$ADB" connect "$SERIAL" 2>&1) in
+      *refused*) refused=$((refused+1)) ;;
+      *) refused=0 ;;
+    esac
+    if [[ $refused -ge 6 && $told == 0 ]]; then
+      note "the TV refuses adb. If it shows its home screen, ADB debugging switched itself off:"
+      note "turn it off and on in Developer Options and allow this computer; this keeps waiting"
+      told=1
+    fi
     if [[ $(dev1 getprop sys.boot_completed) == 1 ]]; then
       if [[ $(boot_id) != "$before" ]]; then
         note "booted"
@@ -305,8 +328,9 @@ reboot_wait() {
       sleep "$BOOT_SECONDS"
       continue
     fi
-    sleep 5
+    sleep "${BOOT_POLL_SECONDS:-5}"
   done
+  [[ $refused -gt 0 ]] && die "the TV refuses adb: turn ADB debugging off and on in Developer Options, then run this again"
   die "device did not report boot_completed; check the TV by hand before running anything else"
 }
 

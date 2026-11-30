@@ -5,6 +5,7 @@
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$ROOT/scripts/appdata.sh"
+source "$ROOT/scripts/appui.sh"
 parse_flags "$@"
 need_device
 load_conf
@@ -30,6 +31,8 @@ CONF_OUT=$WORK/dnsfilter.conf
 RAW=$WORK/hagezi.txt
 LIST=$WORK/blocklist.txt
 DIR=/sdcard/Android/data/$PKG/files/PersonalDNSFilter
+MEDIA=/sdcard/Android/media/$PKG
+SAVED_LIST=
 
 GW=$(gateway)
 [[ -n $GW ]] || die "could not read the default gateway from 'ip route'"
@@ -37,6 +40,16 @@ GW=$(gateway)
 step "plan"
 note "filter         personalDNSfilter, runs as a local VPN on the TV"
 note "gateway        $GW (put inside the tunnel so apps cannot bypass the filter)"
+# Every other DNS server the TV knows goes inside the tunnel too. A router that hands out an
+# IPv6 DNS address (eero does) otherwise lets lookups go around the filter over IPv6.
+# Only Fire OS 6 (Android 7.1) fills in net.dns*; on Fire OS 7 and 8 this finds nothing.
+ROUTES=$GW
+for prop in net.dns1 net.dns2 net.dns3 net.dns4; do
+  ip=$(dev "getprop $prop" 2>/dev/null | tr -d '\r' || true)
+  [[ $ip =~ ^[0-9a-fA-F.:]+$ && $ip == *[.:]* && $ip != 127.* && $ip != ::1 ]] || continue
+  [[ "; $ROUTES;" == *"; $ip;"* ]] || ROUTES="$ROUTES; $ip"
+done
+[[ $ROUTES == "$GW" ]] || note "also routed    ${ROUTES#"$GW"; }"
 note "list           HaGeZi Amazon trackers + data/blocklists/extra-hosts.txt"
 upstream=$(fallback_dns) || exit 1
 if [[ -n $upstream ]]; then
@@ -61,6 +74,7 @@ if [[ $DRY_RUN == 1 ]]; then
   note "[dry-run] download, compose and push a blocklist"
 else
   fetch "$RAW" "$HAGEZI_URL" || die "could not download the tracker list"
+  check_feed "$RAW" || die "the tracker list from $HAGEZI_URL does not look right, so it was not pushed; try again later"
   compose_blocklist "$RAW" > "$LIST"
   note "$(grep -c . "$LIST") entries"
 fi
@@ -90,6 +104,9 @@ acmd pm enable --user 0 $PKG >/dev/null 2>&1
 # The VPN consent dialog renders phone-sized on TVs and often ignores the
 # remote. Pre-granting the app-op skips it entirely.
 acmd appops set $PKG ACTIVATE_VPN allow >/dev/null
+# TCL's TclAppBoot keeps an app without the AUTO_START app-op from starting its service on
+# its own, so the VPN never came up (#176). Builds without that op refuse the name.
+acmd appops set $PKG AUTO_START allow >/dev/null || true
 acmd dumpsys deviceidle whitelist +$PKG >/dev/null
 
 step "config"
@@ -109,7 +126,7 @@ if [[ $DRY_RUN == 0 ]]; then
     -e 's|^previousAutoUpdateURL = .*|previousAutoUpdateURL = |' \
     -e 's|^detectDNS = .*|detectDNS = false|' \
     -e "s|^fallbackDNS = .*|fallbackDNS = $fb|" \
-    -e "s|^routeIPs =.*|routeIPs = $GW|" \
+    -e "s|^routeIPs =.*|routeIPs = $ROUTES|" \
     -e 's|^routeUnderlyingDNS = .*|routeUnderlyingDNS = true|' \
     -e 's|^showInitialInfoPopUp = .*|showInitialInfoPopUp = false|' \
     -e 's|^reloadIntervalDays = .*|reloadIntervalDays = 3650|' \
@@ -124,22 +141,22 @@ if [[ $DRY_RUN == 0 ]]; then
     note "SYSTEM_DNS=1 only applies to Fire OS 6; $(fireos_name) keeps its clock without it, so it stays off"
     SYSTEM_DNS=0
   fi
-  if [[ ${SYSTEM_DNS:-0} == 1 ]]; then
-    sed -i.dumbtv2 's|^androidAppWhiteList = .*|androidAppWhiteList = android|' "$CONF_OUT"
-  else
-    sed -i.dumbtv2 's|^androidAppWhiteList = .*|androidAppWhiteList = <none>|' "$CONF_OUT"
+  # Android 7.1 gives a VPN NET_CAPABILITY_INTERNET only when it carries the default route.
+  # This tunnel carries DNS alone, so on Fire OS 6 Prime Video finds no "data connection" and
+  # refuses to play. With PRIME=1 its two packages stay outside the tunnel there; their
+  # lookups then go to the router. Fire OS 7 and 8 play behind the filter as it is.
+  WHITELIST=""
+  [[ ${SYSTEM_DNS:-0} == 1 ]] && WHITELIST="android"
+  if [[ $PRIME == 1 && $SDK -lt 28 ]]; then
+    WHITELIST="${WHITELIST:+$WHITELIST,}com.amazon.firebat,com.amazon.avod"
   fi
+  sed -i.dumbtv2 "s|^androidAppWhiteList = .*|androidAppWhiteList = ${WHITELIST:-<none>}|" "$CONF_OUT"
   for want in '^#filterAutoUpdateURL' '^detectDNS = false' '^routeUnderlyingDNS = true' '^previousAutoUpdateURL = $'; do
     grep -Eq "$want" "$CONF_OUT" || die "config template changed upstream (missing: $want) — update scripts/dnsfilter.sh"
   done
-  if [[ ${SYSTEM_DNS:-0} == 1 ]]; then
-    grep -Eq '^androidAppWhiteList = android' "$CONF_OUT" ||
-      die "config template changed upstream (androidAppWhiteList did not take)"
-  else
-    grep -Eq '^androidAppWhiteList = <none>' "$CONF_OUT" ||
-      die "config template changed upstream (androidAppWhiteList did not take)"
-  fi
-  grep -Fqx "routeIPs = $GW" "$CONF_OUT" ||
+  grep -Fqx "androidAppWhiteList = ${WHITELIST:-<none>}" "$CONF_OUT" ||
+    die "config template changed upstream (androidAppWhiteList did not take)"
+  grep -Fqx "routeIPs = $ROUTES" "$CONF_OUT" ||
     die "config template changed upstream (routeIPs did not take) — update scripts/dnsfilter.sh"
   if [[ -n $upstream ]]; then
     grep -Fqx "fallbackDNS = $fb" "$CONF_OUT" ||
@@ -163,6 +180,10 @@ fi
 # the app's data and unpacks the files as the app.
 restore_into_app() {
   local data=$WORK/appdata/PersonalDNSFilter
+  if ! backup_active; then
+    note "this TV's backup service is off, so adb restore cannot carry the config in"
+    return 1
+  fi
   mkdir -p "$data"
   cp "$CONF_OUT" "$data/dnsfilter.conf"
   cp "$LIST" "$data/FILTERHOSTS.TXT"
@@ -183,17 +204,114 @@ restore_into_app() {
   restore_app_data "$WORK/appdata.ab"
 }
 
-# The fallback when the restore cannot be used: the list goes to Android/media, which adb
-# can still write, and the app is pointed at it from its own screen.
-manual_steps() {
-  local media=/sdcard/Android/media/$PKG
-  dev "mkdir -p $media" >/dev/null 2>&1
+# Android/media is the one place adb can write that the app can read. The list goes there and
+# the app loads it from a file:// URL.
+# Lists from earlier runs stay until a new one has loaded: the app's saved settings may still
+# name one of them, and a missing file makes its next reload fail (#155).
+push_to_media() {
+  dev "mkdir -p $MEDIA" >/dev/null 2>&1
   # Without these the app's file import writes an empty list and says nothing.
   dev "pm grant $PKG android.permission.READ_EXTERNAL_STORAGE" >/dev/null 2>&1
   dev "pm grant $PKG android.permission.WRITE_EXTERNAL_STORAGE" >/dev/null 2>&1
-  "$ADB" -s "$SERIAL" push "$LIST" "$media/dumbtv-blocklist.txt" | tail -1 || die "push to $media failed"
+  "$ADB" -s "$SERIAL" push "$LIST" "$MEDIA/$1" | tail -1
+  [[ $(dev1 "grep -c . $MEDIA/$1") == "$(grep -c . "$LIST")" ]]
+}
+
+drop_old_lists() {
+  dev "for f in $MEDIA/dumbtv-blocklist*.txt; do [ \"\$f\" = $MEDIA/$1 ] || rm -f \"\$f\"; done" >/dev/null 2>&1
+}
+
+# The app's log shows the index built for a list of $1 entries. Its main screen is opened
+# again first when BACK has closed it.
+list_loaded() {
+  local log
+  adb_reconnect
+  log=$(ui_node logOutput)
+  if [[ -z $log ]]; then
+    dev "am start -n $PKG/.DNSProxyActivity" >/dev/null 2>&1
+    sleep 3
+    log=$(ui_node logOutput)
+  fi
+  [[ $log == *"Building index for $1 entries"* ]]
+}
+
+# When adb restore is not available: the settings are typed into the app's own config editor
+# (Advanced settings > Edit configuration file). Pressing BACK saves it, merged over the app's
+# defaults with the last copy of a key winning, so only the changed keys are typed, after the
+# text already there. A list file with a new name gives the app a new URL, which it loads
+# when the filter restarts.
+configure_in_app() {
+  local name entries line i j nodes lines=()
+  name=dumbtv-blocklist-$(date +%s).txt
+  push_to_media "$name" || { note "could not put the list in $MEDIA"; return 1; }
+  entries=$(grep -c . "$LIST")
+  lines=("detectDNS = false" "fallbackDNS = ${upstream:-[$GW]::53::UDP}" "routeIPs = $ROUTES"
+    "routeUnderlyingDNS = true" "reloadIntervalDays = 3650" "filterHostsFile = FILTERHOSTS.TXT"
+    "filterAutoUpdateURL = file:///storage/emulated/0/Android/media/$PKG/$name"
+    "filterAutoUpdateURL_IDs = dumbtv" "filterAutoUpdateURL_categories = dumbtv"
+    "filterAutoUpdateURL_switchs = true")
+  [[ $FILTER_AUTOSTART == 0 ]] && lines+=("AUTOSTART = false")
+  note "typing the settings into personalDNSfilter's config editor; leave the remote alone (about two minutes)"
+  # Right after a first start the app's screen can stay unreadable to uiautomator ("null
+  # root node") until another window has been in front; HOME and a new start clear it.
+  for i in 1 2 3; do
+    [[ $i -gt 1 ]] && dev input keyevent KEYCODE_HOME >/dev/null && sleep 2
+    dev "am start -n $PKG/.DNSProxyActivity" >/dev/null 2>&1
+    sleep 3
+    nodes=$(ui_nodes) || continue
+    [[ $nodes == *':id/advancedConfigCheck"'* || $nodes == *':id/closeInfoPopupBtn"'* ]] && break
+  done
+  # A fresh install opens the app's info dialog first, and it holds the focus until closed.
+  if [[ -n $(ui_node closeInfoPopupBtn) ]]; then
+    ui_tick disableInfoPopUp
+    ui_press closeInfoPopupBtn
+    sleep 2
+  fi
+  ui_tick advancedConfigCheck && ui_tick manuallyEditConfChk && ui_focus manuallyEditField || {
+    note "could not reach the app's config editor"
+    return 1
+  }
+  # PAGE_DOWN moves the cursor without leaving the field, as DPAD_DOWN does on the last line.
+  dev input keyevent $(printf 'KEYCODE_PAGE_DOWN %.0s' $(seq 1 40)) KEYCODE_MOVE_END KEYCODE_ENTER >/dev/null
+  for line in "${lines[@]}"; do
+    ui_type "$line"
+    dev input keyevent KEYCODE_ENTER >/dev/null
+  done
+  dev input keyevent KEYCODE_BACK >/dev/null
+  SAVED_LIST=$name
+  # What BACK does next differs by build. On an AFTKRT it saved, closed the app's screen and
+  # restarted the filter itself, so there was no RESTART left to press (#147); on an AFTOLCBC82
+  # the first press after it went to the text field instead (#155). A filter restart also
+  # restarts its VPN, which drops a network adb session.
+  for i in 1 2 3; do
+    sleep 3
+    list_loaded "$entries" && return 0
+    if ui_nodes | grep -q "package=\"$PKG\""; then
+      ui_press startBtn || dev input keyevent KEYCODE_BACK >/dev/null
+    else
+      dev input keyevent KEYCODE_BACK >/dev/null
+    fi
+    for j in $(seq 1 10); do
+      sleep 3
+      list_loaded "$entries" && return 0
+    done
+  done
+  note "the app did not load the list after RESTART"
+  return 1
+}
+
+# The last fallback: the app is pointed at the list from its own screen, by a person.
+manual_steps() {
+  adb_reconnect
+  push_to_media "${SAVED_LIST:-dumbtv-blocklist.txt}" || die "push to $MEDIA failed"
   acmd settings put secure always_on_vpn_app $PKG >/dev/null
   step "one manual step ($(fireos_name) hides the app's files from adb)"
+  if [[ -n $SAVED_LIST ]]; then
+    note "the settings are saved in personalDNSfilter and point at the list; it only has to load it:"
+    note "  1. open personalDNSfilter and press RESTART; its log then says \"Building index for $(grep -c . "$LIST") entries\""
+    note "  2. reboot the TV, then run ./scripts/verify.sh: the Amazon hosts should answer 127.0.0.1"
+    return
+  fi
   note "the blocklist is on the TV; point personalDNSfilter at it once:"
   note "  1. open personalDNSfilter, tick Advanced settings, then tick Configure filter update"
   note "  2. untick every list in the table"
@@ -231,8 +349,13 @@ if [[ $DRY_RUN == 0 ]]; then
       # Doze exemption are kept outside that data; setting them again costs nothing.
       acmd appops set $PKG ACTIVATE_VPN allow >/dev/null
       acmd dumpsys deviceidle whitelist +$PKG >/dev/null
+    elif configure_in_app; then
+      restored=1
+      drop_old_lists "$SAVED_LIST"
+      note "the app loaded the list ($(grep -c . "$LIST") entries) from $MEDIA"
+      dev input keyevent KEYCODE_HOME >/dev/null
     else
-      note "the restore did not go through"
+      note "personalDNSfilter could not be set up from adb"
       manual_steps
       exit 0
     fi
@@ -302,9 +425,23 @@ while read -r h; do
   esac
 done < <(expected_blocked)
 
-line=$(dev "ping -c1 -W2 www.youtube.com" | head -1)
+# An everyday host has to resolve, not merely escape the block: "unknown host" means the
+# filter forwards to a resolver the TV cannot reach, and every app that needs a name breaks.
+noanswer=0
+for attempt in 1 2 3; do
+  line=$(dev "ping -c1 -W2 www.youtube.com" | head -1)
+  case $line in
+    "") adb_reconnect ;;
+    *"unknown host"*|*"not known"*|*"cannot resolve"*) ;;
+    *) break ;;
+  esac
+  [[ $attempt -lt 3 ]] && sleep 10
+done
 case $line in
   *0.0.0.0*|*127.0.0.1*) printf '  %-34s WRONGLY BLOCKED\n' www.youtube.com; fail=1 ;;
+  *"unknown host"*|*"not known"*|*"cannot resolve"*)
+    printf '  %-34s NO ANSWER from %s\n' www.youtube.com "${DNS_UPSTREAM:-the router ($GW)}"; noanswer=1 ;;
+  "") printf '  %-34s no reply from the TV\n' www.youtube.com; fail=1 ;;
   *) printf '  %-34s allowed\n' www.youtube.com ;;
 esac
 
@@ -317,8 +454,15 @@ if [[ $fail == 1 ]]; then
     note "fix it, add FILTER_AUTOSTART=0 to dumbtv.conf and run this script again"
   fi
   if [[ $restored == 1 ]]; then
-    note "the config went in by adb restore; if a reboot does not fix it, see \"Fire OS 8\" in docs/TROUBLESHOOTING.md"
+    note "the config went in without adb push; if a reboot does not fix it, see \"Fire OS 8\" in docs/TROUBLESHOOTING.md"
   fi
+  exit 1
+fi
+if [[ $noanswer == 1 ]]; then
+  note "blocked names are answered by the filter, but nothing else resolves. The TV cannot"
+  note "reach ${DNS_UPSTREAM:-the router ($GW)} for DNS; a network that only allows its own"
+  note "resolver (a Pi-hole, an IoT VLAN) needs that one: ./scripts/configure.sh --dns-upstream <ip>,"
+  note "then run this script again. See docs/TROUBLESHOOTING.md."
   exit 1
 fi
 note "filter is live"

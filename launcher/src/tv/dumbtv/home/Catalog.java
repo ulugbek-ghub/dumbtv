@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.drawable.Drawable;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
@@ -19,9 +20,13 @@ import java.util.Map;
 
 /** Where tiles come from, and which of them the user wants on the home screen. */
 final class Catalog {
-    static final String APPS = "apps", INPUTS = "inputs";
+    static final String APPS = "apps", ALL_APPS = "allapps", INPUTS = "inputs";
 
     private Catalog() {}
+
+    static boolean isApp(String kind) {
+        return APPS.equals(kind) || ALL_APPS.equals(kind);
+    }
 
     /** Every launchable app, TV apps first; drawables are left for {@link #art}. */
     static List<Item> apps(Context c) {
@@ -50,11 +55,23 @@ final class Catalog {
         }
     }
 
-    /** Loads a banner, or an icon when the app ships no banner. Slow: call off the UI thread. */
-    static void art(PackageManager pm, Item it) {
+    /**
+     * Loads a banner, plus an icon for Afterglow or when there is no banner. A {@code replacement}
+     * (an icon picked for the app, or the icon pack's match) is used instead of the app's own
+     * art: a wide one fills the tile like a banner, any other is drawn as the icon above the
+     * name. Slow: off the UI thread.
+     */
+    static void art(PackageManager pm, Item it, boolean cornerIcon, Drawable replacement) {
         if (it.info == null) return;
-        it.banner = it.info.loadBanner(pm);
-        if (it.banner == null) it.icon = it.info.loadIcon(pm);
+        boolean wide = replacement != null && isWide(replacement);
+        it.banner = wide ? replacement : replacement == null ? it.info.loadBanner(pm) : null;
+        it.icon = replacement != null && !wide ? replacement
+                : it.banner == null || cornerIcon ? it.info.loadIcon(pm) : null;
+    }
+
+    /** TV banners are 16:9; anything clearly wider than tall is drawn across the whole tile. */
+    static boolean isWide(Drawable d) {
+        return d.getIntrinsicWidth() * 3 > d.getIntrinsicHeight() * 4;
     }
 
     /**
@@ -112,6 +129,16 @@ final class Catalog {
 
     /** As above, then newest first by {@code recent} (package to last-used time) when it is set. */
     static List<Item> visible(Config cfg, String kind, List<Item> all, Map<String, Long> recent) {
+        // Pinning, hiding and recent use only affect the pinned section. Child lock keeps apps
+        // hidden there out of reach on this screen. Sort the full list by its displayed names.
+        if (ALL_APPS.equals(kind)) {
+            List<Item> out = new ArrayList<>();
+            if (!"on".equals(cfg.get(Config.ALL_APPS)) || "on".equals(cfg.get(Config.LOCK))) return out;
+            out.addAll(all);
+            Collator collator = Collator.getInstance();
+            Collections.sort(out, (a, b) -> collator.compare(label(cfg, a).toString(), label(cfg, b).toString()));
+            return out;
+        }
         List<String> order = cfg.list(kind + ".order");
         List<Item> out = new ArrayList<>();
         for (Item it : all) {
