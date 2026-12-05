@@ -123,12 +123,16 @@ Your answers are saved in `dumbtv.conf`; run `configure.sh` again to change them
 
 | | |
 |---|---|
-| **Amazon packages** | About 50 disabled: ads, sponsored content, ACR, telemetry, crash and usage uploads, experiments, update nags. Disabled, never deleted. |
+| **Amazon packages** | 37 disabled on Fire OS 7 and 8 (29 on Fire OS 6): ads, sponsored content, ACR, telemetry, crash and usage uploads, experiments, update nags. Disabled, never deleted. |
 | **Protected packages** | The few Amazon will not let anyone disable lose background running; the DNS filter blocks what they upload. |
 | **Settings** | Ad tracking limited, interest-based ads off, usage reporting off, home-screen autoplay off. |
 | **DNS** | [personalDNSfilter](https://github.com/IngoZenz/personaldnsfilter) runs on the TV and blocks about 400 Amazon telemetry, ad and update hosts. YouTube, the Appstore and your other apps are not blocked. |
 | **Home screen** | dumbtv home instead of Amazon's: no promo tiles, no sponsored rows. |
 | **Your apps** | Untouched. |
+
+On TCL Google TV the package list is smaller and platform-specific; `tcl/apply.sh`
+does that pass. Everything above except the DNS filter applies there too — the
+filter is Fire OS only for now.
 
 [How it works](docs/HOW-IT-WORKS.md) explains each part and why it is needed.
 [dumbtv.org/blocked](https://dumbtv.org/blocked) lists every package, what it does
@@ -155,8 +159,58 @@ adb connect <tv-ip>:5555
 ./launcher/install.sh
 ```
 
+Opening and leaving an app is fast because the expensive work is off the frame
+path: a cold start stops waiting for the app list after 350 ms and lets the rest
+arrive in the background, a package broadcast only rebuilds the rows when an app is
+installed or removed, and the library banner is read from disk only when it has
+actually changed. [launcher/README.md](launcher/README.md) explains each one.
+
 [launcher/README.md](launcher/README.md) covers the settings, wallpapers, icon
 packs and how it takes over the HOME button.
+
+## TCL Google TV
+
+TCL's Google TV sets are the one non-Amazon family with a working path. The
+scripts above refuse them on purpose, because Fire OS packages do not exist there;
+`tcl/apply.sh` drives the same steps by hand instead:
+
+```sh
+./tcl/apply.sh              # read-only: exactly what would change
+./tcl/apply.sh --apply      # disable the plan on user 0, back up first
+./tcl/apply.sh --restore    # put every package and setting back
+```
+
+It only touches packages that are **both** in `data/androidtv/packages.txt` and on
+your TV, keeps a hard exclusion list, never uninstalls, and writes nothing to
+`/system`. Every run is logged under `tcl/logs/`, which is git-ignored.
+
+`tcl/glass/` holds the launcher build for these sets (`tv.dumbtv.home.glass`),
+installed from source with `./tcl/glass/install.sh`. It is the same home screen,
+signed with a different key and given its own accessibility label so the two
+launchers cannot be confused for one another.
+
+### Bluetooth speakers that disconnect by themselves
+
+On a G10 running Android 14, the firmware switches Bluetooth **off by itself**
+whenever the video layer changes, which drops a connected speaker and leaves it
+off — while the same speaker stays connected to every other device. The log names
+it plainly:
+
+```
+Disabled due to APPLICATION_REQUEST by com.realtek.display.monitor
+```
+
+The cause is two firmware settings left at "Bluetooth is not an audio output".
+`tcl/apply.sh --apply` now sets both, records the old values, and `--restore`
+puts them back:
+
+| Setting (`global`) | Set to |
+|---|---|
+| `tcl_app_settings_output_bluetooth_speaker` | `true` |
+| `tcl_app_settings_bluetooth_audio_only` | `true` |
+
+[docs/devices/tcl-g10.md](docs/devices/tcl-g10.md) has the evidence and what is
+still unproven.
 
 ## Tested on
 
@@ -248,6 +302,11 @@ settings the TV had before (from the snapshot `preflight.sh` takes), removes the
 filter and gives HOME back to Amazon. An app you asked to have uninstalled comes
 back from the Appstore.
 
+On TCL Google TV, `./tcl/apply.sh --restore` re-enables the packages it disabled
+and puts back the Bluetooth settings it changed, and
+`./tcl/glass/install.sh --undo` hands HOME back to Google's launcher. The two
+launchers are separate apps, so undoing one leaves the other installed.
+
 ## Good to know
 
 - **Nothing is written to `/system`**, the part of the TV whose modification
@@ -272,6 +331,7 @@ back from the Appstore.
 | [YouTube](docs/YOUTUBE.md) | why its ads cannot be blocked, and SmartTube |
 | [Why not replace the OS](docs/WHY-NOT-REPLACE-OS.md) | the locked boot chain |
 | [dumbtv home](launcher/README.md) | the launcher |
+| [TCL Google TV](tcl/glass/README.md) | the glass launcher for TCL sets |
 | [Device catalog](catalog/README.md) | per-model notes |
 | [AGENTS.md](AGENTS.md) | instructions for coding agents |
 | [Press](docs/PRESS.md) | coverage |

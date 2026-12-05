@@ -2,6 +2,12 @@
 # The HOME takeover helpers of launcher/install.sh. They use the caller's sh_ (adb shell),
 # and set_futurity also its dev_sdk.
 
+# Real hardware needs a moment between a key press and the next read. The test suite runs
+# these helpers against a pretend TV that answers instantly and sets WAIT_SCALE=0 there;
+# never set it to 0 against a real TV. Defined here as well because launcher/install.sh
+# sources this file without scripts/lib.sh.
+[[ $(type -t nap) == function ]] || { WAIT_SCALE=${WAIT_SCALE:-1}; nap() { [[ $WAIT_SCALE == 0 ]] && return 0; sleep "$1"; }; }
+
 # Starts dumbtv home at the end of the install.
 #
 # `am start -W` waits until the activity has drawn, and a sleeping TV never draws it, so
@@ -17,7 +23,7 @@ start_home() {
       wait "$pid" 2>/dev/null || true
       return 0
     fi
-    sleep 1
+    nap 1
   done
   kill "$pid" 2>/dev/null || true
   echo "note: dumbtv home did not draw within $bound s; is the TV asleep? Press a button on the remote."

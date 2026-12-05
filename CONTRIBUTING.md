@@ -86,9 +86,14 @@ CI runs these on every pull request. Run them before you push:
 ```sh
 python3 catalog/validate.py                 # catalog files
 python3 -m unittest discover -s tests -v    # scripts, against a pretend TV
-for f in scripts/*.sh launcher/*.sh; do bash -n "$f"; done
+for f in scripts/*.sh launcher/*.sh tcl/*.sh tcl/glass/*.sh; do bash -n "$f"; done
 ./launcher/release-check.sh --manifest
+./tcl/glass/release-check.sh --manifest     # the TCL fork's own version fields
 ```
+
+CI also builds both launchers: `launcher/build.sh` at `MIN_SDK=25` (one APK for
+Fire OS 6, 7 and 8) and `tcl/glass/build.sh` at `MIN_SDK=28`. A change to shared
+code that breaks the glass fork fails the `glass` job.
 
 The tests never touch a real TV: `tests/fake_tv.py` answers adb commands from a
 small state file and records every command a script sends, so a test can check

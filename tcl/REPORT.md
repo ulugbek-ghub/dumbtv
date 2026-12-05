@@ -449,7 +449,7 @@ mCodecConfig: {codecName:SBC, mSampleRate:44100, mBitsPerSample:16, mChannelMode
 mCodecsSelectableCapabilities: SBC only
 ```
 
-The speaker (`AE:A2:DF:8A:9C:62`, `HW-BT`) advertises **only** SBC, so the
+The speaker (BLE address redacted, `HW-BT`) advertises **only** SBC, so the
 negotiated stream was already 44.1 kHz / 16-bit / stereo SBC before the setting
 changed. The command is harmless and now locks that in for anything that reports
 optional codecs later, but it cannot be the cause of the popping, because no AAC,
@@ -565,9 +565,9 @@ Final local build:
 | Certificate SHA-256 | `8959f6a141c5df111e117f7cbc5bfb5c9005227dd0aba6b1a4290ff2d1892c61` |
 | Build | `MIN_SDK=28`, `COMPILE_SDK=34`, JDK 17, build-tools `37.0.0` |
 
-`version.env` still records the canonical release's `APK_SHA256`; it does not
-match this local glass build. It was left alone because it is release metadata,
-not an input to the glass installer.
+`tcl/glass/version.env` carries no `APK_SHA256`: this fork is built from source by
+its own installer, not downloaded, and a signed APK's digest changes on every build.
+The canonical launcher's release metadata stays in `launcher/version.env`.
 
 ### Verified device state after the fix
 

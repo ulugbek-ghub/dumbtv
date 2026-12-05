@@ -134,3 +134,44 @@ for user 0 were already in that state; `cmd package install-existing`
 can put an existing system APK back for user 0, and was not run here.
 
 The TV was still in daily use on 20 October.
+
+## Bluetooth speakers disconnect by themselves (G10, Android 14)
+
+Seen on a **G10_4K_GB_NF_32BIT**, Android 14 (`UTT2.250416.001`/`AU02`), on
+2026-12-05. A paired Bluetooth speaker disconnected by itself and stayed off.
+The same speaker held its connection to every other device it was tried with, so
+the fault was on this TV, not in the speaker.
+
+`dumpsys bluetooth_manager` shows the radio being switched off by the firmware:
+
+```
+12-05 13:48:13.145 Disabled  due to APPLICATION_REQUEST by com.realtek.display.monitor
+12-05 15:40:53.913 Disabled  due to APPLICATION_REQUEST by com.realtek.display.monitor
+12-05 20:56:31.853 Disabled  due to APPLICATION_REQUEST by com.realtek.display.monitor
+```
+
+`com.realtek.display.monitor` (`/system_ext/priv-app/RtkDisplayMonitor`) is the
+vendor display service. Its `DisplayMonitorService` sends display-layer and
+video-state broadcasts (`sendDisplayLayerChangeBroadcast`,
+`sendVideoDisplayBroadcast`), and each Bluetooth disable lands within a second of
+an `abandonAudioFocus()` from `A2dpSinkStreamHandler`. So the radio is switched
+off when the video layer changes — which is why only this TV does it, and why it
+tracks what is playing rather than the speaker.
+
+The cause was two firmware settings left at their "Bluetooth is not an audio
+output" defaults:
+
+| Setting (`global`) | Was | Set to |
+|---|---|---|
+| `tcl_app_settings_output_bluetooth_speaker` | `false` | `true` |
+| `tcl_app_settings_bluetooth_audio_only` | `false` | `true` |
+
+`./tcl/apply.sh --apply` now sets both, records the previous values in
+`tcl/logs/settings-changed.txt`, and `--restore` puts them back. Neither touches a
+package; the speaker is never unpaired.
+
+After the change the A2DP route stayed `Connected` and audio stayed on `bt_a2dp`
+across the sample window measured here. That window is shorter than the 30–70
+minute gap the drops used to have, so treat this as a strong fix, not a proven
+one: if the speaker still drops, read `dumpsys bluetooth_manager | grep "due to"`
+again and check whether the line still names `com.realtek.display.monitor`.

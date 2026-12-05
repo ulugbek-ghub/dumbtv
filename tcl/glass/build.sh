@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Builds launcher/build/dumbtv-home.apk from the bare SDK tools: no Gradle, no libraries.
-# Needs a JDK 17+ and an Android SDK with platforms;android-$MIN_SDK and any build-tools.
-#   MIN_SDK=25 (default)  one APK for Fire OS 6, 7 and 8: the published release. Compiling
-#                         against android-25 makes javac reject any android.* API Fire OS 6
-#                         lacks; java.* calls are checked against JDK 8 by --release 8, so keep
-#                         them to what Android 7.1 has. Fire OS 7/8 see no permissions: the
-#                         Keeper's three are capped at maxSdkVersion 27.
-#   MIN_SDK=28            Android 9+ only, as releases up to 1.1 were
+# Builds tcl/glass/build/dumbtv-home.apk (package tv.dumbtv.home.glass) from the bare SDK
+# tools: no Gradle, no libraries.
+# Needs a JDK 17+ and an Android SDK with platforms;android-$COMPILE_SDK and any build-tools.
+#   MIN_SDK=28 (default)  Android 9+. The glass fork is for TCL's Google TV firmware, which is
+#                         Android 9 or later; it is not a Fire OS 6 build.
+#   COMPILE_SDK=34, so the Android 14 window and draw-pass behaviour Guard relies on is
+#   checked at compile time rather than through reflection.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 

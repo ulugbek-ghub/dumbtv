@@ -52,12 +52,12 @@ restore_app_data() {
   for i in $(seq 1 40); do
     confirmation_shown && break
     kill -0 "$pid" 2>/dev/null || { note "adb restore ended before the TV showed its confirmation"; return 1; }
-    sleep 0.5
+    nap 0.5
   done
   # The window has focus before its buttons reach the accessibility tree, so an early dump
   # still shows the screen behind it.
   for i in 1 2 3 4 5; do
-    sleep 1.5
+    nap 1.5
     tap_allow && sleep 2
     confirmation_shown || break
   done
@@ -65,10 +65,10 @@ restore_app_data() {
     for i in 1 2 3 4; do
       allow_focused && break
       dev input keyevent KEYCODE_TAB >/dev/null 2>&1
-      sleep 0.7
+      nap 0.7
     done
     allow_focused && dev input keyevent KEYCODE_DPAD_CENTER >/dev/null 2>&1
-    sleep 2
+    nap 2
   fi
   if confirmation_shown; then
     asked=1
@@ -76,13 +76,13 @@ restore_app_data() {
   fi
   for i in $(seq 1 90); do
     kill -0 "$pid" 2>/dev/null || break
-    sleep 1
+    nap 1
   done
   kill "$pid" 2>/dev/null
   # The TV can still be unpacking after adb has sent everything.
   for i in $(seq 1 30); do
     [[ $(restore_count 'adb restore processing complete') -gt $done0 ]] && break
-    sleep 1
+    nap 1
   done
   [[ $(restore_count 'adb restore processing complete') -gt $done0 ]] || return 1
   [[ $(restore_count 'taking data') -gt $took0 ]] || return 1

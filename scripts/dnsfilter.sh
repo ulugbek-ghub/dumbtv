@@ -198,7 +198,7 @@ restore_into_app() {
   # stream, or a quiet stop after a few files); with the app stopped first it went through.
   # It stays stopped until the reboot that ends this script, as on the Fire OS 7 path below.
   dev "am force-stop $PKG" >/dev/null 2>&1
-  sleep 3
+  nap 3
   adb_reconnect
   note "the TV asks to confirm a restore of personalDNSfilter's data; this script answers it"
   restore_app_data "$WORK/appdata.ab"
@@ -229,7 +229,7 @@ list_loaded() {
   log=$(ui_node logOutput)
   if [[ -z $log ]]; then
     dev "am start -n $PKG/.DNSProxyActivity" >/dev/null 2>&1
-    sleep 3
+    nap 3
     log=$(ui_node logOutput)
   fi
   [[ $log == *"Building index for $1 entries"* ]]
@@ -257,7 +257,7 @@ configure_in_app() {
   for i in 1 2 3; do
     [[ $i -gt 1 ]] && dev input keyevent KEYCODE_HOME >/dev/null && sleep 2
     dev "am start -n $PKG/.DNSProxyActivity" >/dev/null 2>&1
-    sleep 3
+    nap 3
     nodes=$(ui_nodes) || continue
     [[ $nodes == *':id/advancedConfigCheck"'* || $nodes == *':id/closeInfoPopupBtn"'* ]] && break
   done
@@ -265,7 +265,7 @@ configure_in_app() {
   if [[ -n $(ui_node closeInfoPopupBtn) ]]; then
     ui_tick disableInfoPopUp
     ui_press closeInfoPopupBtn
-    sleep 2
+    nap 2
   fi
   ui_tick advancedConfigCheck && ui_tick manuallyEditConfChk && ui_focus manuallyEditField || {
     note "could not reach the app's config editor"
@@ -284,15 +284,18 @@ configure_in_app() {
   # the first press after it went to the text field instead (#155). A filter restart also
   # restarts its VPN, which drops a network adb session.
   for i in 1 2 3; do
-    sleep 3
+    nap 3
     list_loaded "$entries" && return 0
-    if ui_nodes | grep -q "package=\"$PKG\""; then
+    nodes=$(ui_nodes) || nodes=""
+    # A here-string keeps grep out of a pipeline: under pipefail a `ui_nodes | grep -q`
+    # that matched early could fail the test and take the wrong branch.
+    if grep -q "package=\"$PKG\"" <<<"$nodes"; then
       ui_press startBtn || dev input keyevent KEYCODE_BACK >/dev/null
     else
       dev input keyevent KEYCODE_BACK >/dev/null
     fi
     for j in $(seq 1 10); do
-      sleep 3
+      nap 3
       list_loaded "$entries" && return 0
     done
   done
@@ -332,7 +335,7 @@ if [[ $DRY_RUN == 0 ]]; then
   dev "am start -n $PKG/.DNSProxyActivity" >/dev/null 2>&1
   for i in 1 2 3 4 5; do
     dev "test -d $DIR" >/dev/null 2>&1 && break
-    sleep 4
+    nap 4
   done
   # Without a download-info file, the first boot after setup sees no
   # FILTERHOSTS.TXT.DLD_CNT and schedules an immediate "update ASAP" from the
@@ -357,14 +360,17 @@ if [[ $DRY_RUN == 0 ]]; then
     else
       note "personalDNSfilter could not be set up from adb"
       manual_steps
-      exit 0
+      # Not a success: nothing has verified that the filter is in the DNS path, and the
+      # run ends before the reboot and the self-test. Exiting 0 here made an unfinished
+      # setup look finished, and all.sh went on to the launcher as if it had worked.
+      exit 3
     fi
   fi
 fi
 if [[ $DRY_RUN == 0 && $restored == 0 ]]; then
   dev "test -d $DIR" >/dev/null 2>&1 || die "the app did not create $DIR — is it installed?"
   dev "am force-stop $PKG" >/dev/null 2>&1
-  sleep 2
+  nap 2
   "$ADB" -s "$SERIAL" push "$CONF_OUT" "$DIR/dnsfilter.conf" | tail -1 || die "push of dnsfilter.conf failed"
   # A stale index makes the app keep serving the previous list. The marker must exist:
   # the app's rebuild ends by deleting IDX_OUTDATED and throws if it is not there.
@@ -381,7 +387,7 @@ if [[ $SDK -lt 28 && $DRY_RUN == 0 ]]; then
   # has to start it, and Android 7.1 sends no BOOT_COMPLETED to an app left force-stopped.
   # Opening it once clears that state; it starts filtering on the pushed list right away.
   dev "am start -n $PKG/.DNSProxyActivity" >/dev/null 2>&1
-  sleep 8
+  nap 8
   dev "input keyevent KEYCODE_HOME" >/dev/null 2>&1
 fi
 
@@ -392,15 +398,14 @@ fi
 
 # If the TV refuses `svc power reboot`, the plain reboot skips saving state, so save the VPN app-op first
 acmd appops write-settings >/dev/null
-sleep 3
+nap 3
 step "reboot and wait"
 reboot_wait
 if [[ $NO_REBOOT == 1 ]]; then
   note "self-test skipped: reboot the TV, then run ./scripts/verify.sh"
   exit 0
 fi
-sleep 20
-
+nap 20
 step "self-test"
 fail=0
 # The VPN takes a moment to come up after boot; give it three chances before

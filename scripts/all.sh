@@ -28,7 +28,17 @@ fi
 
 run "$DIR/debloat.sh"   || exit 1
 run "$DIR/lockdown.sh"  || exit 1
-run "$DIR/dnsfilter.sh" || exit 1
+# dnsfilter.sh exits 3 when Fire OS hid the app's files and it left one step to a person.
+# Nothing after this point can make the filter work, so stop with the instructions, rather
+# than carrying on and reporting a pass over a TV that is not filtering anything yet.
+run "$DIR/dnsfilter.sh"
+case $? in
+  0) ;;
+  3) printf '\nThe DNS filter is installed but not yet filtering: finish the step above on the TV,\n'
+     printf 'reboot it, then run ./scripts/verify.sh before continuing.\n'
+     exit 3 ;;
+  *) exit 1 ;;
+esac
 run "$DIR/launcher.sh"  || exit 1
 if [[ ${YOUTUBE:-0} == 1 ]]; then run "$DIR/youtube.sh" || exit 1; fi
 "$DIR/verify.sh"

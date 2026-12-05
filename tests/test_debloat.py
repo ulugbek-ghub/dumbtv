@@ -52,7 +52,7 @@ class DebloatTest(unittest.TestCase):
             (tmp / "dumbtv.conf").write_text(conf)
             env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv",
                        FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log), CONF=str(tmp / "dumbtv.conf"),
-                       REPORT=str(tmp / "report"))
+                       REPORT=str(tmp / "report"), WAIT_SCALE="0")
             env.pop("REMOVE_EXTRA", None)
             env.pop("KEEP_APPS", None)
             env.pop("ALEXA", None)

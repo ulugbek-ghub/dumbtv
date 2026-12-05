@@ -15,7 +15,8 @@ STEPS = ["preflight", "debloat", "lockdown", "dnsfilter", "launcher"]
 
 
 class AllTest(unittest.TestCase):
-    def run_all(self, config=None, answer="0", flags=(), inherited_youtube=None, conf_env=None):
+    def run_all(self, config=None, answer="0", flags=(), inherited_youtube=None, conf_env=None,
+                dnsfilter_exit=0, expect=0):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo with spaces"
             scripts = repo / "scripts"
@@ -35,10 +36,12 @@ if [[ $name == configure ]]; then
   for arg in "$@"; do [[ $arg != --dry-run ]] || exit 0; done
   printf 'YOUTUBE=%s\\n' "$CONFIG_ANSWER" > "$(dirname "$0")/../dumbtv.conf"
 fi
+if [[ $name == dnsfilter && $DNSFILTER_EXIT != 0 ]]; then exit "$DNSFILTER_EXIT"; fi
 ''')
                 stub.chmod(0o755)
             log = repo / "steps.log"
-            env = dict(os.environ, STEP_LOG=str(log), CONFIG_ANSWER=answer)
+            env = dict(os.environ, STEP_LOG=str(log), CONFIG_ANSWER=answer,
+                       DNSFILTER_EXIT=str(dnsfilter_exit))
             env.pop("YOUTUBE", None)
             env.pop("CONF", None)
             if conf_env is not None:
@@ -51,7 +54,7 @@ fi
                 ["bash", str(scripts / "all.sh"), *flags], env=env, cwd=repo,
                 capture_output=True, text=True,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, expect, result.stdout + result.stderr)
             return [line.split() for line in log.read_text().splitlines()]
 
     def test_saved_yes_runs_youtube_before_verification(self):
@@ -89,6 +92,18 @@ fi
         steps = self.run_all(answer="1", flags=("--dry-run",))
         expected = [[name, "--dry-run"] for name in ["preflight", "configure", *STEPS[1:]]]
         self.assertEqual(steps, expected + [["verify"]])
+
+    def test_a_manual_dns_step_stops_the_pass_and_keeps_its_exit_code(self):
+        # dnsfilter.sh exits 3 when Fire OS hid the app's files and a person has to point the
+        # app at the list. Reporting a pass then would be a lie: the TV filters nothing yet.
+        steps = self.run_all(config="PRIME=1\n", dnsfilter_exit=3, expect=3)
+        self.assertEqual(steps, [[name] for name in ["preflight", "debloat", "lockdown",
+                                                     "dnsfilter"]])
+
+    def test_a_dns_filter_that_failed_stops_before_the_launcher(self):
+        steps = self.run_all(config="PRIME=1\n", dnsfilter_exit=1, expect=1)
+        self.assertEqual(steps, [[name] for name in ["preflight", "debloat", "lockdown",
+                                                     "dnsfilter"]])
 
 
 if __name__ == "__main__":

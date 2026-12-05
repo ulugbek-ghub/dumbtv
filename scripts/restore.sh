@@ -25,7 +25,7 @@ step "plan"
 note "turn back on every package dumbtv can disable: the ads list, Alexa, apps you named, YouTube"
 note "clear app-ops and network blacklists"
 note "detach the DNS filter and the launcher hook"
-note "put back every setting from report/settings-before-*.txt, or the bundled defaults"
+note "put back every setting from report/settings-before-$SERIAL-*.txt, or the bundled defaults"
 note "the TV reboots when this finishes"
 if [[ $DRY_RUN == 0 ]]; then
   confirm "Restore Amazon defaults on $SERIAL?" || die "cancelled"
@@ -34,9 +34,11 @@ fi
 mkdir -p "$REPORT"
 
 # Prefer the value this device actually had before the pass (snapshotted by
-# preflight.sh); fall back to the stock defaults in data/.
+# preflight.sh), then the stock defaults in data/. Snapshots are per serial, so a
+# report/ folder shared by two TVs never restores one TV's values onto the other.
 restore_value() {
-  local ns=$1 key=$2 fallback=$3 snapshot="$REPORT/settings-before-$1.txt" v
+  local ns=$1 key=$2 fallback=$3 snapshot v
+  snapshot=$(snapshot_file "$ns")
   if [[ -f $snapshot ]]; then
     # The snapshot is raw adb output: a CR left on the value would be written back with it.
     v=$(tr -d '\r' < "$snapshot" | grep -m1 "^$key=" | cut -d= -f2-)
@@ -46,13 +48,18 @@ restore_value() {
 }
 
 step "packages"
+# One round trip for the whole list instead of a `pm path` per package: on a TV over
+# Wi-Fi that is 85 round trips saved, and the test suite runs minutes faster for the
+# same reason. A dropped connection still fails loudly, because this call fails.
+installed=$(dev_ok 'pm list packages' | sed 's/^package://' | tr -d '\r')
 for p in $(restore_list); do
   # Older versions uninstalled some system apps for user 0; install-existing brings
   # those back where the build has it. Store apps come back from the store.
-  if ! present "$p"; then
+  if ! grep -qxF "$p" <<<"$installed"; then
     [[ $REINSTALL == 1 ]] || continue
     a=$(acmd cmd package install-existing "$p" 2>&1 | head -1)
-    present "$p" || continue
+    installed=$(dev_ok 'pm list packages' | sed 's/^package://' | tr -d '\r')
+    grep -qxF "$p" <<<"$installed" || continue
   else
     a="installed"
   fi
@@ -117,6 +124,13 @@ fi
 note "always_on_vpn_app cleared, HOME handed back to Amazon's launcher (apps stay installed)"
 
 step "settings"
+# Snapshots from dumbtv versions before the per-serial change carry no serial, so there is
+# no way to tell which TV wrote them; say so rather than silently ignore them.
+for ns in secure global; do
+  if [[ ! -f $(snapshot_file "$ns") && -f $REPORT/settings-before-$ns.txt ]]; then
+    note "report/settings-before-$ns.txt has no serial and is not used; this TV gets the bundled defaults"
+  fi
+done
 while read -r ns key value; do
   [[ -z ${ns:-} || $ns == \#* ]] && continue
   want=$(restore_value "$ns" "$key" "$value")
@@ -131,7 +145,7 @@ if present dnsfilter.android; then
   step "DNS filter"
   acmd pm disable-user --user 0 dnsfilter.android >/dev/null 2>&1
   note "personalDNSfilter disabled (it would start again at boot); dnsfilter.sh turns it back on"
-  [[ $DRY_RUN == 1 ]] || { sleep 3; adb_reconnect; }
+  [[ $DRY_RUN == 1 ]] || { nap 3; adb_reconnect; }
 fi
 
 [[ $DRY_RUN == 1 ]] && { note "[dry-run] done"; exit 0; }

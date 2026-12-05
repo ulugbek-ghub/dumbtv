@@ -8,3 +8,5 @@ launcher/*.keystore
 video/
 __pycache__/
 *.pyc
+# Editor/agent-local settings, not project content.
+.claude/

@@ -9,16 +9,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = 'Service[label=dumbtv home button, feedbackType[FEEDBACK_GENERIC]]'
+
+
+def hosts(name):
+    """The hosts listed in a data/blocklists file, ignoring comments and blanks."""
+    text = (ROOT / 'data' / 'blocklists' / name).read_text()
+    return [line.split('#')[0].strip() for line in text.splitlines()
+            if line.split('#')[0].strip()]
 # The launcher release this repo ships. The launcher on a TV can be older: up to
 # 1.2 let the TV sleep while an HDMI picture was up.
 RELEASE = re.search(r'^VERSION=(\S+)', (ROOT / 'launcher/version.env').read_text(), re.M).group(1)
 
 
 class VerifyTests(unittest.TestCase):
-    BLOCKED = ['softwareupdates.amazon.com', 'arcus-uswest.amazon.com',
-               'unagi-zaz.amazon.com', 'unagi-na.amazon.com']
-    ALLOWED = ['www.youtube.com', 'i.ytimg.com',
-               'appstore-tv-prod-na.amazon.com', 'm.media-amazon.com']
+    # Read from the data files verify.sh actually uses, so a host added there cannot leave
+    # this test answering for a list that no longer matches.
+    BLOCKED = hosts('verify-blocked.txt')
+    ALLOWED = hosts('verify-allowed.txt')
 
     def run_verify(self, dump, *, component='tv.dumbtv.home/.Guard', enabled='1',
                    user='0', launcher='1', dump_code=0, sdk='34', futurity='0',
@@ -79,7 +86,7 @@ class VerifyTests(unittest.TestCase):
             env = dict(os.environ, ADB=str(ROOT / 'tests/fake_verify_adb.py'),
                        SERIAL='test-tv', CONF=str(tmp / 'absent.conf'),
                        DNSFILTER=dnsfilter, LAUNCHER=launcher, KEEP_APPS=keep, FAKE_ADB_LOG=str(log),
-                       FAKE_ADB_RESPONSES=str(data))
+                       FAKE_ADB_RESPONSES=str(data), WAIT_SCALE="0")
             result = subprocess.run(['bash', str(ROOT / 'scripts/verify.sh')],
                                     env=env, text=True, capture_output=True)
             calls = [json.loads(line) for line in log.read_text().splitlines()]

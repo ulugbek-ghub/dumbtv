@@ -80,6 +80,16 @@ Same shell, same `pm disable-user`, different targets.
   if the resolver ever stops answering.
 - Fire OS settings keys (`amz_limit_ad_tracking` and friends) do nothing here.
 - A few China-market TCL sets refuse to install any third-party launcher at all.
+- **A key-filtering accessibility service costs the volume ramp on TCL.** If a
+  service declares `flagRequestFilterKeyEvents`, a held Volume key moves one step
+  per press on Android 11 and 14 TCL builds, and a tap can move two steps; the TV
+  ramps again as soon as that service is unbound. That is why dumbtv home's TCL
+  Guard does not request key filtering. Do not "fix" it by adding the flag back.
+- **Phone remote and voice need `com.google.android.tv.remote.service`.** Google's
+  phone remote discovers `_androidtvremote2._tcp` and pairs on TLS ports 6467/6466
+  (not ADB 5555); TCL's own Home app also needs its discovery packages. A TV
+  cleaned by hand may have these off. On a TCL set, `./tcl/link.sh --apply`
+  re-enables them without a reboot or an app switch.
 
 `data/androidtv/packages.txt` has the first entries verified on real hardware (an
 onn 4K Pro and a Philips 24NA), and `catalog/devices/androidtv-*.yaml` records

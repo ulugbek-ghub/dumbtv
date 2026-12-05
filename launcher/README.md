@@ -373,6 +373,22 @@ protected package. Measured on a Fire OS 7 television:
 
 HOME from an app shows about 0.3 s of black, then this home screen.
 
+### What makes opening and leaving an app feel slow
+
+Four things in the launcher itself, all fixed in 1.10 and later:
+
+- **A cold start used to wait for the whole app list on the UI thread.** Building
+  that list is a package-manager call per installed app, so a TV with a hundred
+  apps sat on a black screen while it ran. The wait is now bounded at 350 ms: past
+  that the first frame is drawn and the list arrives in the background.
+- **A package broadcast rebuilt every row.** Fire OS sends package events while
+  apps update in the background, which is why the launcher could stutter while it
+  was idle. Only a package being installed or removed rebuilds now.
+- **Leaving an app reloaded the library banner and its labels from disk.** That is
+  now kept until `library.conf` or its folder changes.
+- **Going back to the launcher re-registered its clock receiver** and allocated a
+  new filter every time. Both are built once now.
+
 ### Fire OS 6
 
 Fire OS 6.7 refuses third-party accessibility services, so it uses `Keeper`, a

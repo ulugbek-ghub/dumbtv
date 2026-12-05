@@ -1,20 +1,23 @@
 package tv.dumbtv.home.glass;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.ActivityManager;
-import android.app.ActivityManager.MemoryInfo;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.media.tv.TvInputManager;
 import android.net.Uri;
@@ -26,8 +29,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.format.DateFormat;
 import android.text.style.RelativeSizeSpan;
-import android.util.Log;
-import android.util.TypedValue;
+import android.view.FocusFinder;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -47,28 +49,28 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class Home extends Activity {
     /** How long Menu is held to open Options while the child lock is on. */
     static final long UNLOCK_MS = 3000;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    /** The longest a cold start holds the UI thread for the app list and the first tiles. */
+    private static final long FIRST_FRAME_MS = 350;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService colorIo = Executors.newSingleThreadExecutor();
     private final List<TextView> chips = new ArrayList<>();
-    private TextView ram;
-    private boolean clearing;
     private Config cfg;
     private TvInputManager tv;
     private int applied = -1, appsGeneration;
@@ -77,6 +79,7 @@ public final class Home extends Activity {
     private boolean home;
     private FrameLayout root;
     private ImageView wall;
+    private Scrim scrim;
     private View shade;
     private View tint;
     private TextView clock, date;
@@ -146,37 +149,28 @@ public final class Home extends Activity {
         final String kind;
         final LinearLayout head;
         final TextView title;
-        final HorizontalScrollView scroll;
+        final GlideScroll scroll;
         final LinearLayout strip;
         final Grid grid;
         List<Item> all = new ArrayList<>();
 
         Row(String kind, String name, LinearLayout parent) {
             this.kind = kind;
-            int edge = dp(56), bleed = dp(14);
+            int edge = dp(60), bleed = dp(14);
             head = new LinearLayout(Home.this);
             head.setOrientation(LinearLayout.HORIZONTAL);
             head.setGravity(Gravity.CENTER_VERTICAL);
             head.setClipChildren(false);
             head.setClipToPadding(false);
-            title = Ui.text(Home.this, 12, Ui.FAINT, Ui.MEDIUM);
+            title = Ui.text(Home.this, 11, Ui.FAINT, Ui.MEDIUM);
             title.setText(name.toUpperCase(Locale.ROOT));
-            title.setLetterSpacing(0.10f);
-            title.setPadding(edge, dp(20), edge, dp(2));
+            title.setLetterSpacing(0.18f);
+            title.setPadding(edge, dp(22), edge, dp(2));
             strip = new LinearLayout(Home.this);
             strip.setClipChildren(false);
             strip.setClipToPadding(false);
-            strip.setPadding(bleed, dp(12), bleed, dp(8));
-            scroll = new HorizontalScrollView(Home.this) {
-                /** Keeps the focused tile centered, except near either end of the row. */
-                @Override
-                protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
-                    if (getChildCount() == 0) return 0;
-                    int range = Math.max(0, getChildAt(0).getWidth() - (getWidth() - getPaddingLeft() - getPaddingRight()));
-                    int target = Math.max(0, Math.min(range, r.centerX() - getWidth() / 2));
-                    return target - getScrollX();
-                }
-            };
+            strip.setPadding(bleed, dp(10), bleed, dp(8));
+            scroll = new GlideScroll();
             scroll.setFocusable(false);
             scroll.setHorizontalScrollBarEnabled(false);
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -188,7 +182,7 @@ public final class Home extends Activity {
             grid.setPadding(edge, dp(12), edge, dp(8));
             // The label follows the centred grid, so "APPS" sits on the first column's edge
             // instead of at the raw margin.
-            grid.setOnLeft(x -> title.setPadding(x, dp(20), edge, dp(2)));
+            grid.setOnLeft(x -> title.setPadding(x, dp(22), edge, dp(2)));
             head.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
             parent.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
             parent.addView(scroll, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -201,8 +195,8 @@ public final class Home extends Activity {
             LinearLayout.LayoutParams spacer = new LinearLayout.LayoutParams(0, 0, 1f);
             head.addView(new View(Home.this), spacer);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
-            lp.leftMargin = dp(10);
-            lp.rightMargin = dp(56);
+            lp.leftMargin = dp(12);
+            lp.rightMargin = dp(60);
             head.addView(action, lp);
         }
 
@@ -213,9 +207,162 @@ public final class Home extends Activity {
 
         void setVisible(boolean on) {
             boolean gridMode = "grid".equals(cfg.get(Config.LAYOUT));
+            if (!on || gridMode) scroll.cancelGlide();
             title.setVisibility(on ? View.VISIBLE : View.GONE);
             scroll.setVisibility(on && !gridMode ? View.VISIBLE : View.GONE);
             grid.setVisibility(on && gridMode ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /**
+     * One view's scroll position, animated with the row glide curve. A new target
+     * cancels the old animator and starts from wherever the view is now, which is
+     * what keeps a held direction smooth: the repeats retarget one continuous slide
+     * instead of restarting a scroll from rest.
+     */
+    private static final class Glide {
+        private final View view;
+        private ValueAnimator animator;
+
+        Glide(View view) {
+            this.view = view;
+        }
+
+        void to(int x, int y) {
+            cancel();
+            final int fromX = view.getScrollX(), fromY = view.getScrollY();
+            if (x == fromX && y == fromY) return;
+            if (Settings.Global.getFloat(view.getContext().getContentResolver(),
+                    Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) {
+                view.scrollTo(x, y);
+                return;
+            }
+            int distance = Math.abs(x - fromX) + Math.abs(y - fromY);
+            ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
+            a.setDuration(Math.min(Ui.GLIDE_MAX_MS, Ui.GLIDE_MIN_MS + distance / 4L));
+            a.setInterpolator(Ui.glide());
+            a.addUpdateListener(animation -> {
+                float t = (Float) animation.getAnimatedValue();
+                view.scrollTo(Math.round(fromX + (x - fromX) * t),
+                        Math.round(fromY + (y - fromY) * t));
+            });
+            a.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (animator == animation) animator = null;
+                }
+            });
+            animator = a;
+            a.start();
+        }
+
+        void jump(int x, int y) {
+            cancel();
+            view.scrollTo(x, y);
+        }
+
+        void cancel() {
+            if (animator != null) {
+                animator.cancel();
+                animator = null;
+            }
+        }
+    }
+
+    /**
+     * A horizontal row whose focus scroll glides. HorizontalScrollView moves focus
+     * itself and then calls scrollBy() to reveal the focused child; that call is
+     * immediate, so on a TV the row jumps a whole card per press. Here every reveal
+     * is retargeted into the glide animator instead, and a held direction retargets
+     * it again on each repeat, so the strip follows the focus continuously.
+     */
+    private final class GlideScroll extends HorizontalScrollView {
+        private final Glide glide = new Glide(this);
+
+        GlideScroll() {
+            super(Home.this);
+        }
+
+        /** Keeps the focused tile centered, except near either end of the row. */
+        @Override
+        protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
+            if (getChildCount() == 0) return 0;
+            int target = Math.max(0, Math.min(maxScroll(), r.centerX() - getWidth() / 2));
+            return target - getScrollX();
+        }
+
+        @Override
+        public boolean requestChildRectangleOnScreen(View child, Rect rectangle, boolean immediate) {
+            rectangle.offset(child.getLeft() - child.getScrollX(),
+                    child.getTop() - child.getScrollY());
+            int delta = computeScrollDeltaToGetChildRectOnScreen(rectangle);
+            if (delta == 0) return false;
+            glideBy(delta);
+            return true;
+        }
+
+        /** requestChildFocus reveals the focused tile through scrollBy; glide it instead. */
+        @Override
+        public void scrollBy(int x, int y) {
+            if (y != 0 || x == 0) {
+                super.scrollBy(x, y);
+                return;
+            }
+            glideBy(x);
+        }
+
+        /**
+         * Left and right move the focus and let requestChildFocus start the glide.
+         * The default arrowScroll would also start its own smoothScrollBy, and the
+         * two scrollers fighting is what made a held direction stutter.
+         */
+        @Override
+        public boolean executeKeyEvent(KeyEvent event) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                int direction = 0;
+                switch (event.getKeyCode()) {
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                        direction = View.FOCUS_LEFT;
+                        break;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT:
+                        direction = View.FOCUS_RIGHT;
+                        break;
+                    default:
+                        break;
+                }
+                if (direction != 0) {
+                    View current = findFocus();
+                    if (current == this) current = null;
+                    View next = FocusFinder.getInstance().findNextFocus(this, current, direction);
+                    if (next != null && next != this && next.requestFocus(direction)) return true;
+                    return false;
+                }
+            }
+            return super.executeKeyEvent(event);
+        }
+
+        int maxScroll() {
+            if (getChildCount() == 0) return 0;
+            return Math.max(0, getChildAt(0).getWidth()
+                    - (getWidth() - getPaddingLeft() - getPaddingRight()));
+        }
+
+        void glideBy(int dx) {
+            glide.to(Math.max(0, Math.min(maxScroll(), getScrollX() + dx)), 0);
+        }
+
+        void jumpTo(int x) {
+            glide.jump(x, 0);
+        }
+
+        void cancelGlide() {
+            glide.cancel();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            glide.cancel();
+            super.onDetachedFromWindow();
         }
     }
 
@@ -251,12 +398,18 @@ public final class Home extends Activity {
      * frame is complete. After a cold start that frame is what people see first: loading in the
      * background drew the Inputs row alone, focused HDMI 1 for ~0.3 s, then popped the apps and
      * their banners in.
+     *
+     * The wait is bounded: this runs inside onCreate, so an unbounded Future.get() held a black
+     * screen for as long as the package manager took on a TV with many apps. Past
+     * {@link #FIRST_FRAME_MS} the frame is drawn from what is ready and the list arrives through
+     * {@link #loadApps} like any later change.
      */
     private void firstApps(Future<List<Item>> catalog, Future<Map<String, Long>> times) {
+        // Waited for separately: a recents read that times out must not throw away a list that
+        // has already arrived and send the first frame back to the empty hand-off.
         try {
-            apps.all = catalog.get();
-            if (times != null) recent = times.get();
-        } catch (ExecutionException e) {
+            apps.all = catalog.get(FIRST_FRAME_MS, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {
             loadApps(null);
             return;
         } catch (InterruptedException e) {
@@ -264,7 +417,16 @@ public final class Home extends Activity {
             loadApps(null);
             return;
         }
-        int fit = getResources().getDisplayMetrics().widthPixels / (cardSize()[0] + dp(18)) + 1;
+        if (times != null) {
+            try {
+                recent = times.get(FIRST_FRAME_MS, TimeUnit.MILLISECONDS);
+            } catch (ExecutionException | TimeoutException e) {
+                // Keep the default order for this frame; the tiles below still get their art.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        int fit = getResources().getDisplayMetrics().widthPixels / (cardSize()[0] + dp(20)) + 1;
         for (Item it : Catalog.visible(cfg, Catalog.APPS, apps.all, recentFor(Catalog.APPS))) {
             if (fit-- <= 0) break;
             Catalog.art(getPackageManager(), it);
@@ -502,16 +664,42 @@ public final class Home extends Activity {
         wall = new ImageView(this);
         wall.setScaleType(ImageView.ScaleType.CENTER_CROP);
         root.addView(wall, new FrameLayout.LayoutParams(MATCH, MATCH));
+        // Scrims, not a flat dim: the top goes dark so the clock reads against a bright sky,
+        // the bottom goes darker still so the pinned bar sits in shadow, and the left edge
+        // darkens just enough for the row titles. The middle keeps the photograph's colour,
+        // which is what a plain dim destroys.
+        scrim = new Scrim(this);
+        root.addView(scrim, new FrameLayout.LayoutParams(MATCH, MATCH));
         shade = new View(this);
         root.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
         tint = new View(this);
         root.addView(tint, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         ScrollView scroll = new ScrollView(this) {
+            private final Glide glide = new Glide(this);
+
             /** Scrolls in whole rows: the focused row shows complete, and a row starts at the top edge. */
             @Override
             protected int computeScrollDeltaToGetChildRectOnScreen(Rect r) {
                 return rowTarget(this, r) - getScrollY();
+            }
+
+            /** Focus reveals the row through scrollBy; glide the whole-row step instead. */
+            @Override
+            public void scrollBy(int x, int y) {
+                if (x != 0 || y == 0 || getChildCount() == 0) {
+                    super.scrollBy(x, y);
+                    return;
+                }
+                int range = Math.max(0, getChildAt(0).getHeight()
+                        - (getHeight() - getPaddingTop() - getPaddingBottom()));
+                glide.to(0, Math.max(0, Math.min(range, getScrollY() + y)));
+            }
+
+            @Override
+            protected void onDetachedFromWindow() {
+                glide.cancel();
+                super.onDetachedFromWindow();
             }
 
             @Override
@@ -566,32 +754,32 @@ public final class Home extends Activity {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setClipChildren(false);
         column.setClipToPadding(false);
-        column.setPadding(0, dp(40), 0, dp(32));
+        column.setPadding(0, dp(48), 0, dp(28));
         scroll.addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
 
         LinearLayout head = new LinearLayout(this);
         head.setClipChildren(false);
         head.setClipToPadding(false);
         head.setGravity(Gravity.TOP);
-        head.setPadding(dp(56), 0, dp(56), dp(12));
+        head.setPadding(dp(60), 0, dp(60), dp(14));
         LinearLayout when = new LinearLayout(this);
         when.setOrientation(LinearLayout.VERTICAL);
-        clock = Ui.text(this, 52, Ui.TEXT, Ui.MEDIUM);
-        clock.setLetterSpacing(-0.01f);
-        date = Ui.text(this, 18, Ui.TEXT, Ui.MEDIUM);
-        date.setLetterSpacing(0.01f);
-        date.setPadding(dp(2), dp(8), 0, 0);
+        clock = Ui.text(this, 58, Ui.TEXT, Ui.MEDIUM);
+        clock.setLetterSpacing(-0.03f);
+        date = Ui.text(this, 17, Ui.MUTED, Ui.MEDIUM);
+        date.setLetterSpacing(0.014f);
+        date.setPadding(dp(2), dp(10), 0, 0);
         when.addView(clock);
         when.addView(date);
-        weather = Ui.text(this, 16, Ui.TEXT, Ui.MEDIUM);
-        weather.setPadding(dp(2), dp(6), 0, 0);
-        weather.setLetterSpacing(0.01f);
+        weather = Ui.text(this, 15, Ui.TEXT, Ui.MEDIUM);
+        weather.setPadding(dp(2), dp(8), 0, 0);
+        weather.setLetterSpacing(0.012f);
         weather.setVisibility(View.GONE);
         when.addView(weather);
         meter = new Meter(this);
         meter.setVisibility(View.GONE);
         LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(WRAP, WRAP);
-        under.topMargin = dp(12);
+        under.topMargin = dp(14);
         under.leftMargin = dp(2);
         when.addView(meter, under);
         head.addView(when, new LinearLayout.LayoutParams(0, WRAP, 1f));
@@ -609,17 +797,14 @@ public final class Home extends Activity {
         bar.setClipToPadding(false);
         GradientDrawable barBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {0x00000000, 0x40000000});
+                new int[] {0x00000000, 0x8C000000});
         barBg.setShape(GradientDrawable.RECTANGLE);
         bar.setBackground(barBg);
         View barTop = new View(this);
-        barTop.setBackgroundColor(0x1AFFFFFF);
+        barTop.setBackgroundColor(0x24FFFFFF);
         bar.addView(barTop, new LinearLayout.LayoutParams(MATCH, dp(1)));
-        bar.setPadding(0, dp(2), 0, dp(10));
+        bar.setPadding(0, dp(4), 0, dp(12));
         inputs = new Row(Catalog.INPUTS, "Inputs", bar);
-        // Sits on the Inputs title line, on the right: one press away from the pinned bar.
-        ram = chip("Clear RAM", v -> clearRam());
-        inputs.addAction(ram);
         page.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         root.addView(page, new FrameLayout.LayoutParams(MATCH, MATCH));
@@ -665,18 +850,23 @@ public final class Home extends Activity {
     private TextView chip(String label, View.OnClickListener click) {
         TextView v = Ui.text(this, 14, Ui.TEXT, Ui.MEDIUM);
         v.setText(label);
+        v.setLetterSpacing(0.01f);
         v.setGravity(Gravity.CENTER);
-        v.setPadding(dp(18), dp(9), dp(18), dp(9));
+        v.setPadding(dp(22), dp(11), dp(22), dp(11));
         v.setFocusable(true);
         v.setClickable(true);
+        v.setDefaultFocusHighlightEnabled(false);
         v.setOnClickListener(click);
         v.setOnFocusChangeListener((view, has) -> {
-            view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(110).start();
+            // The lift is instant enough to read as a press, and the shadow sells the glass.
+            view.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f)
+                    .setDuration(has ? 110 : 180).setInterpolator(Ui.ease()).start();
+            view.setElevation(has ? dp(8) : 0f);
             if (has) focusBackground(null);
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
-        lp.leftMargin = dp(10);
-        lp.topMargin = dp(6);
+        lp.leftMargin = dp(12);
+        lp.topMargin = dp(8);
         v.setLayoutParams(lp);
         chips.add(v);
         return v;
@@ -686,12 +876,9 @@ public final class Home extends Activity {
         applied = cfg.version();
         int accent = cfg.accent();
         for (TextView c : chips) {
-            Ui.focusStyle(c, accent, 0x14FFFFFF, dp(18));
+            Ui.focusStyle(c, accent, 0x1AFFFFFF, dp(24));
             c.setVisibility(locked() ? View.GONE : View.VISIBLE);
         }
-        // Clear RAM gets a smaller, subtler style to set it apart from navigation chips.
-        Ui.focusStyle(ram, accent, 0x20000000, dp(12));
-        ram.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         meter.setVisibility("on".equals(cfg.get(Config.MEMORY)) ? View.VISIBLE : View.GONE);
         meter.setAccent(accent);
         render(apps);
@@ -790,11 +977,11 @@ public final class Home extends Activity {
         List<Item> shown = enabled ? Catalog.visible(cfg, row.kind, row.all, recentFor(row.kind))
                 : new ArrayList<>();
         int[] size = cardSize();
-        int w = size[0], h = Catalog.APPS.equals(row.kind) ? size[1] : Math.round(size[1] * 0.56f);
+        int w = size[0], h = Catalog.APPS.equals(row.kind) ? size[1] : Math.round(size[1] * 0.62f);
         // The Inputs row spans the app grid exactly. Three inputs under four columns of apps
         // otherwise look left-shifted, with an empty column on the right.
         if (gridMode && Catalog.INPUTS.equals(row.kind) && !shown.isEmpty()) {
-            int edge = dp(56), gap = dp(18);
+            int edge = dp(60), gap = dp(20);
             int avail = Math.max(0, getResources().getDisplayMetrics().widthPixels - edge * 2);
             int cols = Math.max(1, (avail + gap) / (w + gap));
             if (shown.size() <= cols) {
@@ -822,7 +1009,7 @@ public final class Home extends Activity {
                 target.addView(t, new ViewGroup.LayoutParams(WRAP, WRAP));
             } else {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
-                lp.rightMargin = dp(18);
+                lp.rightMargin = dp(20);
                 target.addView(t, lp);
             }
             if (it.id.equals(keep)) restore = index;
@@ -905,13 +1092,13 @@ public final class Home extends Activity {
     private int[] cardSize() {
         switch (cfg.get(Config.TILES)) {
             case "small":
-                return new int[] {dp(144), dp(81)};
+                return new int[] {dp(152), dp(86)};
             case "large":
-                return new int[] {dp(224), dp(126)};
+                return new int[] {dp(232), dp(131)};
             case "xlarge":
-                return new int[] {dp(260), dp(146)};
+                return new int[] {dp(268), dp(151)};
             default:
-                return new int[] {dp(180), dp(101)};
+                return new int[] {dp(190), dp(107)};
         }
     }
 
@@ -946,12 +1133,21 @@ public final class Home extends Activity {
     }
 
     private void focusFirst() {
-        apps.scroll.scrollTo(0, 0);
-        inputs.scroll.scrollTo(0, 0);
+        apps.scroll.jumpTo(0);
+        inputs.scroll.jumpTo(0);
         View first = apps.tiles().getChildAt(0);
         if (first == null) first = inputs.tiles().getChildAt(0);
         landed = apps.tiles().getChildCount() > 0;
-        if (first == null && !chips.isEmpty()) first = chips.get(0);
+        // The chips are GONE under the child lock: focusing one left nothing focused, so the
+        // first key press did nothing until the focus moved on its own.
+        if (first == null) {
+            for (TextView chip : chips) {
+                if (chip.getVisibility() == View.VISIBLE) {
+                    first = chip;
+                    break;
+                }
+            }
+        }
         if (first != null) first.requestFocus();
     }
 
@@ -1102,6 +1298,9 @@ public final class Home extends Activity {
         String mode = cfg.get(Config.BACKGROUND);
         boolean image = "image".equals(mode) || "adaptive-tint".equals(mode);
         File file = image ? cfg.wallpaper() : null;
+        // Nothing pushed yet: the picture shipped inside the APK is the default, so the home
+        // screen looks finished on a fresh install instead of showing a black field.
+        boolean bundled = "image".equals(mode) && file == null;
         tintWallpaper = "adaptive-tint".equals(mode) && file != null;
         if ("adaptive".equals(mode)) {
             if (!mode.equals(backgroundMode)) {
@@ -1131,21 +1330,43 @@ public final class Home extends Activity {
             root.setBackgroundColor(cfg.background());
         }
         int dim = Integer.parseInt(cfg.get(Config.DIM));
-        shade.setBackgroundColor(file == null ? Color.TRANSPARENT : Color.argb(dim * 255 / 100, 0, 0, 0));
-        String key = file == null ? null : file.getPath() + ":" + file.lastModified();
+        boolean picture = file != null || bundled;
+        shade.setBackgroundColor(picture ? Color.argb(dim * 255 / 100, 0, 0, 0) : Color.TRANSPARENT);
+        scrim.setVisibility(picture ? View.VISIBLE : View.GONE);
+        final String key = file != null ? file.getPath() + ":" + file.lastModified()
+                : bundled ? "bundled" : null;
         if (key == null ? wallKey == null : key.equals(wallKey)) return;
         wallKey = key;
-        if (file == null) {
+        if (key == null) {
             wall.setImageDrawable(null);
             return;
         }
+        final File from = file;
         io.execute(() -> {
-            Bitmap b = decode(file, getResources().getDisplayMetrics().widthPixels,
-                    getResources().getDisplayMetrics().heightPixels);
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int h = getResources().getDisplayMetrics().heightPixels;
+            Bitmap b = from != null ? decode(from, w, h) : bundled(w, h);
             ui.post(() -> {
                 if (key.equals(wallKey)) wall.setImageBitmap(b);
             });
         });
+    }
+
+    /**
+     * The 3840x2160 wallpaper shipped in the APK. It is decoded at the screen's own resolution:
+     * 4K stays 4K on a 4K panel, and a 1080p TV decodes half-size instead of carrying a 33 MB
+     * bitmap it cannot show. The glass comes from the tile fill, not from blurring the picture.
+     */
+    private Bitmap bundled(int w, int h) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeResource(getResources(), R.drawable.wallpaper, o);
+        o.inSampleSize = 1;
+        while (o.outWidth / (o.inSampleSize * 2) >= w && o.outHeight / (o.inSampleSize * 2) >= h) {
+            o.inSampleSize *= 2;
+        }
+        o.inJustDecodeBounds = false;
+        return BitmapFactory.decodeResource(getResources(), R.drawable.wallpaper, o);
     }
 
     private static Bitmap decode(File f, int w, int h) {
@@ -1157,74 +1378,13 @@ public final class Home extends Activity {
             o.inSampleSize *= 2;
         }
         o.inJustDecodeBounds = false;
-        Bitmap raw = BitmapFactory.decodeFile(f.getPath(), o);
-        return raw == null ? null : blur(raw);
-    }
-
-    /**
-     * Two-step downscale/upscale: the GPU's bilinear filter does the work, so no RenderScript
-     * and no API above 28. This is what makes the tiles read as frosted glass.
-     */
-    private static Bitmap blur(Bitmap src) {
-        int w = Math.max(1, src.getWidth() / 32);
-        int h = Math.max(1, src.getHeight() / 32);
-        Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
-        Bitmap mid = Bitmap.createScaledBitmap(small, Math.max(1, w * 4), Math.max(1, h * 4), true);
-        Bitmap out = Bitmap.createScaledBitmap(mid, src.getWidth(), src.getHeight(), true);
-        if (small != mid) small.recycle();
-        if (mid != out) mid.recycle();
-        return out;
+        return BitmapFactory.decodeFile(f.getPath(), o);
     }
 
     /**
      * Fire OS answers the generic settings action with a stub that reopens Amazon's home, which
      * Guard then replaces with ours. The TV settings entry point opens the real settings screen.
      */
-    /**
-     * Frees what is idle in the background. Every process Android no longer keeps for a visible
-     * app or a running service is asked to go, then the difference in free memory is reported.
-     * No root is involved, and the system restarts anything that turns out to be needed.
-     */
-    private void clearRam() {
-        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-        if (am == null || clearing) return;
-        clearing = true;
-        ram.setEnabled(false);
-        io.execute(() -> {
-            MemoryInfo before = new MemoryInfo();
-            am.getMemoryInfo(before);
-            // getRunningAppProcesses only lists this app's own processes since Android 5.1,
-            // so the apps that carry a launcher tile are walked instead. killBackgroundProcesses
-            // only touches a package that is in the background, so a playing video, a music
-            // service or the Bluetooth stack stays; the launcher itself is skipped.
-            Intent tile = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-            Set<String> seen = new HashSet<>();
-            for (ResolveInfo r : getPackageManager().queryIntentActivities(tile, 0)) {
-                String pkg = r.activityInfo.packageName;
-                if (getPackageName().equals(pkg) || !seen.add(pkg)) continue;
-                try {
-                    am.killBackgroundProcesses(pkg);
-                } catch (RuntimeException e) {
-                    Log.w("dumbtv", "ram: could not kill " + pkg, e);
-                }
-            }
-            Log.i("dumbtv", "ram: asked " + seen.size() + " apps");
-            ui.postDelayed(() -> reportRam(am, before), 1200);
-        });
-    }
-
-    private void reportRam(ActivityManager am, MemoryInfo before) {
-        MemoryInfo after = new MemoryInfo();
-        am.getMemoryInfo(after);
-        long freed = Math.max(0, after.availMem - before.availMem);
-        clearing = false;
-        ram.setEnabled(true);
-        String text = freed >= 2 ? "RAM cleaned: " + Meter.mb(freed) + " MB freed"
-                : "RAM cleaned: nothing to free";
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
-        tick();
-    }
-
     private void openSettings() {
         Intent tvSettings = new Intent(Intent.ACTION_MAIN)
                 .addCategory("android.intent.category.LEANBACK_SETTINGS");
@@ -1342,5 +1502,44 @@ public final class Home extends Activity {
 
     private int dp(float v) {
         return Ui.dp(this, v);
+    }
+
+    /**
+     * The scrim over the wallpaper: three gradients in one view. The top darkens so the clock
+     * reads against a bright sky, the bottom darkens further so the pinned bar sits in shadow,
+     * and the left edge darkens just enough for the row titles. The middle keeps the picture's
+     * colour, which is what a single flat dim destroys. One view, three shaders: no overdraw
+     * chain and no per-frame work.
+     */
+    private static final class Scrim extends View {
+        private final Paint top = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bottom = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint side = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean sized;
+
+        Scrim(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            if (w <= 0 || h <= 0) return;
+            top.setShader(new LinearGradient(0, 0, 0, h * 0.44f,
+                    0xD9000000, 0x00000000, Shader.TileMode.CLAMP));
+            bottom.setShader(new LinearGradient(0, h * 0.48f, 0, h,
+                    0x00000000, 0xE6000000, Shader.TileMode.CLAMP));
+            side.setShader(new LinearGradient(0, 0, w * 0.50f, 0,
+                    0x66000000, 0x00000000, Shader.TileMode.CLAMP));
+            sized = true;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (!sized) return;
+            canvas.drawRect(0, 0, getWidth(), getHeight(), top);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), bottom);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), side);
+        }
     }
 }

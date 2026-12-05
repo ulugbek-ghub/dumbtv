@@ -1,8 +1,10 @@
 package tv.dumbtv.home.glass;
 
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -12,6 +14,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.media.tv.TvInputManager;
+import android.provider.Settings;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.View;
@@ -21,12 +24,12 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Liquid Glass tile: a translucent rounded panel over the blurred wallpaper, a hairline edge,
- * a soft top sheen, and an Apple-style focus lift. Art only — no title underneath; the banner
+ * Liquid Glass tile: a translucent rounded panel over the crisp wallpaper, a hairline edge,
+ * a soft top sheen and a restrained focus lift. Art only — no title underneath; the banner
  * or icon is the whole label, as on tvOS.
  */
 final class Tile extends View {
-    private static final float FOCUS_SCALE = 1.06f;
+    private static final float FOCUS_SCALE = 1.05f;
 
     /** Alpha animators live apart from scale, so dimming a sibling never cuts its own motion. */
     private static final Map<View, ObjectAnimator> FADES = new WeakHashMap<>();
@@ -43,10 +46,15 @@ final class Tile extends View {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint depth = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint inner = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private boolean moving;
+    /** 0 at rest, 1 focused; animates the fill, the accent edge and the soft glow together. */
+    private float focusProgress;
+    private ValueAnimator focusAnimator;
 
     Tile(Context c, Item item, String kind, CharSequence title, int cardW, int cardH,
             int accent) {
@@ -57,22 +65,27 @@ final class Tile extends View {
         this.cardW = cardW;
         this.cardH = cardH;
         boolean app = Catalog.APPS.equals(kind);
-        radius = Ui.dp(c, 16);
-        stroke = Ui.dp(c, 2.5f);
+        // Softer than a fixed radius on the short Inputs tiles, where 22 dp would read as a pill.
+        radius = Math.min(Ui.dp(c, 22), cardH * 0.26f);
+        stroke = Ui.dp(c, 3);
         hairline = Ui.dp(c, 1);
         accentColor = accent;
-        baseFill = app ? 0x2BFFFFFF : 0x24FFFFFF;
+        // Icon-only apps need a darker pane: a white wash over a bright photograph hides the art.
+        baseFill = app ? 0x30000000 : 0x24FFFFFF;
 
         fill.setColor(baseFill);
         fill.setStyle(Paint.Style.FILL);
 
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(hairline);
-        edge.setColor(0x40FFFFFF);
+        edge.setColor(0x42FFFFFF);
 
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeWidth(stroke);
         ring.setColor(accent);
+
+        glow.setStyle(Paint.Style.STROKE);
+        glow.setStrokeWidth(Ui.dp(c, 8));
 
         dot.setColor(0xFF34C759);
 
@@ -105,6 +118,8 @@ final class Tile extends View {
         // Glass reads as glass because the top catches the light and the bottom does not.
         sheen.setShader(new LinearGradient(0, 0, 0, cardH,
                 0x38FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        depth.setShader(new LinearGradient(0, cardH * 0.62f, 0, cardH,
+                0x00000000, 0x26000000, Shader.TileMode.CLAMP));
         setPivotX(cardW / 2f);
         setPivotY(cardH / 2f);
     }
@@ -133,14 +148,45 @@ final class Tile extends View {
         animate().cancel();
         // Elevation is the shadow: it sits under the tile, so a focused card reads as lifted
         // off the wallpaper rather than just bigger.
-        setElevation(focused ? Ui.dp(getContext(), 12) : 0f);
+        setElevation(focused ? Ui.dp(getContext(), 16) : 0f);
         animate()
                 .scaleX(focused ? FOCUS_SCALE : 1f)
                 .scaleY(focused ? FOCUS_SCALE : 1f)
                 .setDuration(Ui.FOCUS_MS)
                 .setInterpolator(Ui.ease())
                 .start();
+        animateFocus(focused ? 1f : 0f);
         invalidate();
+    }
+
+    /** Fades the fill wash, the accent edge and the glow in and out instead of popping them. */
+    private void animateFocus(float to) {
+        if (focusAnimator != null) focusAnimator.cancel();
+        if (Math.abs(focusProgress - to) < 0.01f) {
+            focusProgress = to;
+            invalidate();
+            return;
+        }
+        if (Settings.Global.getFloat(getContext().getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) {
+            focusProgress = to;
+            invalidate();
+            return;
+        }
+        focusAnimator = ValueAnimator.ofFloat(focusProgress, to);
+        focusAnimator.setDuration(Ui.FOCUS_MS);
+        focusAnimator.setInterpolator(Ui.ease());
+        focusAnimator.addUpdateListener(a -> {
+            focusProgress = (Float) a.getAnimatedValue();
+            invalidate();
+        });
+        focusAnimator.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (focusAnimator != null) focusAnimator.cancel();
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -148,15 +194,20 @@ final class Tile extends View {
         Drawable banner = item.banner, icon = item.icon;
         canvas.save();
         canvas.clipPath(clip);
-        fill.setColor(isFocused() ? 0x3DFFFFFF : baseFill);
+        fill.setColor(baseFill);
         canvas.drawRect(card, fill);
+        int wash = (int) (0x1F * focusProgress);
+        if (wash > 0) {
+            fill.setColor(0x00FFFFFF | (wash << 24));
+            canvas.drawRect(card, fill);
+        }
         if (banner != null) {
-            // Not fully opaque: the blurred wallpaper stays faintly visible through the art.
+            // Not fully opaque: the wallpaper stays faintly visible through the art.
             banner.setAlpha(238);
             banner.setBounds(0, 0, cardW, cardH);
             banner.draw(canvas);
         } else if (icon != null) {
-            int size = cardH * 52 / 100;
+            int size = cardH * 58 / 100;
             int left = (cardW - size) / 2, top = (cardH - size) / 2;
             icon.setBounds(left, top, left + size, top + size);
             icon.draw(canvas);
@@ -165,6 +216,7 @@ final class Tile extends View {
             drawLine(canvas, inner, cardW / 2f, baseline);
         }
         canvas.drawRect(card, sheen);
+        canvas.drawRect(card, depth);
         if (moving) canvas.drawColor(0x99000000);
         canvas.restore();
 
@@ -173,10 +225,19 @@ final class Tile extends View {
             canvas.drawCircle(cardW - r * 3, r * 3, r, dot);
         }
 
+        // A soft inner halo under the edge; it grows with the focus instead of switching on.
+        if (focusProgress > 0.01f) {
+            float gw = glow.getStrokeWidth() / 2f;
+            glow.setColor((accentColor & 0x00FFFFFF) | (((int) (0x26 * focusProgress)) << 24));
+            canvas.drawRoundRect(gw, gw, cardW - gw, cardH - gw,
+                    radius - gw, radius - gw, glow);
+        }
+
         // Hairline always; brighter and thicker on focus, so tiles read as panes even at rest.
-        float ew = (isFocused() ? stroke : hairline) / 2;
-        edge.setStrokeWidth(isFocused() ? stroke : hairline);
-        edge.setColor(isFocused() ? accentColor : 0x40FFFFFF);
+        float edgeWidth = hairline + (stroke - hairline) * focusProgress;
+        float ew = edgeWidth / 2;
+        edge.setStrokeWidth(edgeWidth);
+        edge.setColor(mix(0x42FFFFFF, accentColor, focusProgress));
         canvas.drawRoundRect(ew, ew, cardW - ew, cardH - ew,
                 radius - ew, radius - ew, edge);
 
@@ -207,5 +268,14 @@ final class Tile extends View {
         arrow.lineTo(cardW - pad - w, mid + h / 2);
         arrow.close();
         canvas.drawPath(arrow, inner);
+    }
+
+    /** Blends two ARGB colours, including their alpha, for the animated focus edge. */
+    private static int mix(int from, int to, float t) {
+        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
+        return Color.argb(a, r, g, b);
     }
 }

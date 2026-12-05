@@ -234,11 +234,17 @@ final class Config {
 
     private static void writeSettings(File target, Map<String, String> settings) {
         File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            Writer w = new OutputStreamWriter(out, StandardCharsets.UTF_8);
             w.write("# dumbtv home. Edit on the TV (Options) or here; unknown keys are kept.\n");
             for (Map.Entry<String, String> e : settings.entrySet()) {
                 w.write(e.getKey() + "=" + e.getValue() + "\n");
             }
+            w.flush();
+            // A TV is switched off at the wall, not shut down. Without this the rename below can
+            // reach the disk while the bytes it points at are still in the page cache, and the
+            // settings come back as they were before the change. Sync, then swap the file in.
+            out.getFD().sync();
         } catch (IOException e) {
             Log.w("dumbtv", "could not write " + tmp, e);
             return;

@@ -75,9 +75,16 @@ else
   # An enabled setting can outlive the process/binding. Check the current user's
   # exact component AND the live bound-service section, without sending HOME.
   current_user=$(dev 'am get-current-user' | tr -d '\r')
+  case $current_user in
+    ''|*[!0-9]*)
+      # Some Fire OS builds refuse `am get-current-user` to the shell. Owner is user 0 on
+      # every Fire TV this runs on, so fall back to it rather than reporting a failure.
+      current_user=0
+      printf '%-10s %-38s %s\n' note home "could not read the current user; assuming 0"
+      ;;
+  esac
   hook=unknown
   case $current_user in
-    ''|*[!0-9]*) ;;
     *)
       a11y=$(dev "settings --user $current_user get secure enabled_accessibility_services" | tr -d '\r')
       enabled=$(dev "settings --user $current_user get secure accessibility_enabled" | tr -d '\r')
@@ -85,7 +92,8 @@ else
         *:tv.dumbtv.home/.Guard:*|*:tv.dumbtv.home/tv.dumbtv.home.Guard:*)
           if [[ $enabled == 1 ]]; then
             if dump=$(dev 'dumpsys accessibility'); then
-              printf '%s\n' "$dump" | guard_bound "$current_user"
+              # The published launcher's label; the glass fork's installer passes its own.
+              guard_bound "$current_user" "dumbtv home button" <<<"$dump"
               case $? in 0) hook=bound ;; 1) hook=unbound ;; esac
             fi
           else
@@ -117,7 +125,7 @@ else
   for i in 1 2 3 4 5 6; do
     away=$(front_activity)
     [[ -n $away && $away != tv.dumbtv.home/* ]] && break
-    sleep 1
+    nap 1
   done
   if [[ -z $away || $away == tv.dumbtv.home/* ]]; then
     printf '%-10s %-38s %s\n' skip home-key "could not leave the home screen; press HOME to check"
@@ -125,7 +133,7 @@ else
     dev 'input keyevent KEYCODE_HOME' >/dev/null 2>&1 || true
     # Amazon's home can show first while the swap is under way.
     for i in 1 2 3 4 5 6 7 8; do
-      sleep 1
+      nap 1
       landed=$(front_activity)
       [[ $landed == tv.dumbtv.home/* ]] && break
     done
@@ -161,7 +169,7 @@ fi
 needed=""
 for p in $(list_of "$(fos never-disable.txt)" | awk '{print $1}'); do
   grep -qxF "package:$p" <<<"$off" || continue
-  dev "dumpsys package $p" | grep -q 'User 0:.* enabled=3 ' || continue
+  dev_has 'User 0:.* enabled=3 ' "dumpsys package $p" || continue
   needed="$needed $p"
 done
 if [[ -n $needed ]]; then
@@ -175,6 +183,15 @@ while read -r ns key value; do
   now=$(printf '%s\n' "$current" | awk -v k="$key" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }')
   [[ $now == "$value" ]] || reset="$reset $key=${now:-unset}"
 done < <(list_of "$(fos settings.txt)" | sed 's/ = / /')
+# debloat.sh also applies settings.alexa.txt when Alexa is switched off; without this they
+# could be reset by an update and nothing would say so.
+if [[ $ALEXA == 0 ]]; then
+  while read -r ns key value; do
+    checked=$((checked+1))
+    now=$(printf '%s\n' "$current" | awk -v k="$key" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }')
+    [[ $now == "$value" ]] || reset="$reset $key=${now:-unset}"
+  done < <(list_of "$(fos settings.alexa.txt)" | sed 's/ = / /')
+fi
 if [[ -n $reset ]]; then
   printf '%-10s %-38s %s\n' warn settings "back to Amazon's values:$reset; run debloat.sh"
 else

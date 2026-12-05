@@ -75,6 +75,7 @@ public final class Guard extends AccessibilityService {
     private final Runnable retry = this::retryHome;
     private View cover;
     private boolean onStockHome;
+    private ViewTreeObserver.OnPreDrawListener beforeDraw;
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
@@ -104,6 +105,10 @@ public final class Guard extends AccessibilityService {
         AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         alarms.cancel(launch(c));
         if (running != null) running.cancelRetry();
+        // The launcher is back in front, so a pause that was to keep the stock home on screen is
+        // over. Clearing it here as well as in onAccessibilityEvent covers a rebind that happens
+        // without a window change: `paused` outlived the service and left HOME dead.
+        paused = false;
     }
 
     /** Called once our home window is on screen. */
@@ -132,6 +137,12 @@ public final class Guard extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
+        super.onServiceConnected();
+        // Android rebinds a service that was killed, and in some builds delivers the connect
+        // callback more than once. Adding a second cover put two full-screen windows over the
+        // TV: the first one's uncover() hid only one of them, so the screen stayed covered until
+        // the service was destroyed.
+        if (cover != null) return;
         running = this;
         View view = new View(this);
         view.setVisibility(View.GONE);
@@ -158,7 +169,14 @@ public final class Guard extends AccessibilityService {
             unregisterReceiver(screenOn);
         } catch (IllegalArgumentException ignored) {
         }
-        if (cover != null) ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(cover);
+        if (cover != null) {
+            if (beforeDraw != null) {
+                cover.getViewTreeObserver().removeOnPreDrawListener(beforeDraw);
+                beforeDraw = null;
+            }
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(cover);
+            cover = null;
+        }
         if (running == this) running = null;
         super.onDestroy();
     }
@@ -241,16 +259,25 @@ public final class Guard extends AccessibilityService {
             home(this);
             return;
         }
-        final ViewTreeObserver observer = cover.getViewTreeObserver();
-        observer.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+        // One listener at a time: a second HOME press while the cover is waiting would otherwise
+        // add another to the same ViewTreeObserver, and a listener left on a detached view is a
+        // leak that also keeps this service alive.
+        if (beforeDraw != null) {
+            cover.getViewTreeObserver().removeOnPreDrawListener(beforeDraw);
+            beforeDraw = null;
+        }
+        beforeDraw = new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
+                if (beforeDraw != this) return true;
+                beforeDraw = null;
                 cover.getViewTreeObserver().removeOnPreDrawListener(this);
                 handler.removeCallbacks(launch);
                 home(Guard.this, SHOWN_DELAY_MS);
                 return true;
             }
-        });
+        };
+        cover.getViewTreeObserver().addOnPreDrawListener(beforeDraw);
         handler.postDelayed(launch, LAUNCH_FALLBACK_MS);
     }
 

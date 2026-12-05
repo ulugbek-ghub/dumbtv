@@ -65,7 +65,7 @@ class RouteTest(unittest.TestCase):
             env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv",
                        FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log), FAKE_CURL_DIR=str(files),
                        CONF=str(tmp / "dumbtv.conf"), REPORT=str(tmp / "report"),
-                       PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+                       PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", WAIT_SCALE="0")
             for name in ("DNS_UPSTREAM", "SYSTEM_DNS", "FILTER_AUTOSTART", "DNSFILTER", "PRIME"):
                 env.pop(name, None)
             result = subprocess.run(

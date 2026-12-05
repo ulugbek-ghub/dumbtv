@@ -50,6 +50,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class Home extends Activity {
     /** How long Menu is held to open Options while the child lock is on. */
@@ -57,6 +59,11 @@ public final class Home extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final String APPSTORE = "com.amazon.venezia";
+    /**
+     * The longest a cold start holds the UI thread for the app list and the first tiles' art.
+     * Past this the frame is drawn from what is ready and the list arrives asynchronously.
+     */
+    private static final long FIRST_FRAME_MS = 350;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -85,6 +92,9 @@ public final class Home extends Activity {
     /** Options › Home position › Bottom: the empty stretch between the clock and the rows. */
     private View spacer;
     private int libraryGeneration;
+    /** What the last library read saw, so a resume with nothing changed does not read it again. */
+    private String libraryKey;
+    private List<Library.Entry> libraryEntries;
     private Map<String, Long> recent = new HashMap<>();
     private Tile moving;
     private String wallKey;
@@ -108,12 +118,19 @@ public final class Home extends Activity {
                 // Forget what was read from that package, a pack that would not load included:
                 // a pack installed again while another was chosen must load when chosen.
                 io.execute(() -> packs.remove(changed));
+                // ACTION_PACKAGE_CHANGED fires for things that cannot affect a tile, such as an
+                // app's enabled components being updated. Reloading the whole list for those was a
+                // rebuild of every row, in the middle of someone using the launcher.
+                boolean removed = Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction());
                 loadIconPacks();
                 if (artState.contains(changed)) {
                     for (Item it : apps.all) it.artRequested = false;
                 }
+                // Only a package that was installed or taken off can change what is on screen.
+                if (removed || Intent.ACTION_PACKAGE_ADDED.equals(i.getAction())) loadApps(changed);
+                return;
             }
-            loadApps(changed);
+            loadApps(null);
         }
     };
 
@@ -123,6 +140,15 @@ public final class Home extends Activity {
             tick();
         }
     };
+    /** Built once: a new IntentFilter on every resume was garbage, and the actions never vary. */
+    private final IntentFilter timeFilter = timeFilter();
+
+    private static IntentFilter timeFilter() {
+        IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
+        f.addAction(Intent.ACTION_TIME_CHANGED);
+        f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        return f;
+    }
 
     private final TvInputManager.TvInputCallback inputWatch = new TvInputManager.TvInputCallback() {
         @Override
@@ -234,23 +260,42 @@ public final class Home extends Activity {
     }
 
     /**
-     * Waits for the app list and loads the art of the tiles that fit on screen, so the first
-     * frame is complete. After a cold start that frame is what people see first: loading in the
-     * background drew the Inputs row alone, focused HDMI 1 for ~0.3 s, then popped the apps and
+     * Waits a moment for the app list and loads the art of the tiles that fit on screen, so the
+     * first frame is complete. After a cold start that frame is what people see first: loading in
+     * the background drew the Inputs row alone, focused HDMI 1 for ~0.3 s, then popped the apps and
      * their banners in.
+     *
+     * The wait is bounded. Holding the UI thread on {@code Future.get()} is what made a cold start
+     * take as long as the slowest part of the TV: every installed package's launch intent and
+     * every enabled icon pack is a binder call through the package manager, and on a TV with a
+     * hundred apps that ran to seconds while the screen stayed black, because this runs inside
+     * onCreate. If the list is not ready in {@link #FIRST_FRAME_MS}, the frame is drawn as it is
+     * and the list arrives through {@link #loadApps} like any later change.
      */
     private void firstApps(Future<List<Item>> catalog, Future<Map<String, Long>> times) {
         artState = artState();
+        // The two are waited for separately: the recents read is one more pass over the usage
+        // stats, and letting it time out used to throw away a list that had already arrived,
+        // sending the whole first frame back to the empty hand-off for no reason. The order only
+        // matters when it is "recent", and a missing recents map just means the default order.
         try {
-            apps.all = catalog.get();
-            if (times != null) recent = times.get();
-        } catch (ExecutionException e) {
+            apps.all = catalog.get(FIRST_FRAME_MS, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {
             loadApps(null);
             return;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             loadApps(null);
             return;
+        }
+        if (times != null) {
+            try {
+                recent = times.get(FIRST_FRAME_MS, TimeUnit.MILLISECONDS);
+            } catch (ExecutionException | TimeoutException e) {
+                // Keep the default order for this frame; the list below still gets drawn.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
         int fit = getResources().getDisplayMetrics().widthPixels / (cardSize()[0] + dp(18)) + 1;
         boolean cornerIcon = "afterglow".equals(cfg.get(Config.TILE_STYLE));
@@ -267,8 +312,8 @@ public final class Home extends Activity {
         try {
             io.submit(() -> {
                 for (Runnable job : jobs) job.run();
-            }).get();
-        } catch (ExecutionException e) {
+            }).get(FIRST_FRAME_MS, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException | TimeoutException e) {
             return; // the tiles load their art as they are drawn
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -328,10 +373,7 @@ public final class Home extends Activity {
         refreshRecent();
         loadLibrary();
         hero.start();
-        IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
-        f.addAction(Intent.ACTION_TIME_CHANGED);
-        f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
-        registerReceiver(time, f);
+        registerReceiver(time, timeFilter);
         tick();
         if (home) focusHome();
     }
@@ -349,7 +391,12 @@ public final class Home extends Activity {
         hero.stop();
         stopColorAnimation();
         targetColor = 0;
-        unregisterReceiver(time);
+        // A resume that never followed (the activity is going away) would otherwise leave it
+        // registered, and onDestroy would not remove it either.
+        try {
+            unregisterReceiver(time);
+        } catch (IllegalArgumentException alreadyGone) {
+        }
         if (moving != null) stopMoving();
     }
 
@@ -582,7 +629,19 @@ public final class Home extends Activity {
                 if (focused == hero && direction == View.FOCUS_UP) {
                     for (TextView c : chips) if (c.getVisibility() == View.VISIBLE) return c;
                 }
-                if (focused == hero && direction != View.FOCUS_DOWN) return focused;
+                // Left and right on the banner have nowhere to go. While nothing but a row is
+                // focusable (the chips are GONE under the child lock, and a row of tiles is the
+                // only thing left), returning the banner here trapped the focus on it: pressing
+                // Down went to the tiles, but a sideways press could not leave.
+                if (focused == hero && direction != View.FOCUS_DOWN) {
+                    if (locked()) {
+                        for (Row row : rows()) {
+                            View below = nearest(row.tiles(), focused);
+                            if (below != null) return below;
+                        }
+                    }
+                    return focused;
+                }
                 if (direction == View.FOCUS_DOWN && chips.contains(focused) && heroShown()) {
                     return hero;
                 }
@@ -876,21 +935,41 @@ public final class Home extends Activity {
     }
 
     /** Reads the library folder off the UI thread; the banner hides while it has no titles. */
+    /**
+     * The titles the banner rotates through. Reading library.conf, checking each app exists and
+     * loading their labels is a file read plus a binder call per title, so the result is kept and
+     * reused until the folder or the file changes: this runs on every resume, and on the way back
+     * from an app there is nothing new to read.
+     */
     private void loadLibrary() {
         int generation = ++libraryGeneration;
         boolean on = "on".equals(cfg.get(Config.LIBRARY));
+        File dir = on ? cfg.libraryDir() : null;
+        File conf = dir == null ? null : new File(dir, Library.FILE);
+        String key = conf == null ? null : conf.getPath() + ":" + conf.lastModified()
+                + ":" + conf.length() + ":" + dir.lastModified();
+        if (key != null && key.equals(libraryKey) && libraryEntries != null) {
+            showLibrary(libraryEntries);
+            return;
+        }
         io.execute(() -> {
             List<Library.Entry> list = on ? Library.load(this, cfg) : new ArrayList<>();
             ui.post(() -> {
                 if (generation != libraryGeneration || isDestroyed()) return;
-                boolean was = heroShown();
-                hero.setEntries(list);
-                if (was && !heroShown()) focusFirst();
-                // A shorter top keeps the clock, banner and apps row on one screen.
-                column.setPadding(0, heroShown() ? dp(26) : dp(40), 0, column.getPaddingBottom());
-                adjustAppRowPosition();
+                libraryKey = key;
+                libraryEntries = list;
+                showLibrary(list);
             });
         });
+    }
+
+    private void showLibrary(List<Library.Entry> list) {
+        boolean was = heroShown();
+        hero.setEntries(list);
+        if (was && !heroShown()) focusFirst();
+        // A shorter top keeps the clock, banner and apps row on one screen.
+        column.setPadding(0, heroShown() ? dp(26) : dp(40), 0, column.getPaddingBottom());
+        adjustAppRowPosition();
     }
 
     private void loadInputs() {
@@ -1164,10 +1243,22 @@ public final class Home extends Activity {
         View first = null;
         for (Row row : rows()) {
             row.scroll.scrollTo(0, 0);
-            if (first == null) first = row.tiles().getChildAt(0);
+            if (first == null && row.title.getVisibility() == View.VISIBLE) {
+                first = row.tiles().getChildAt(0);
+            }
         }
         landed = apps.tiles().getChildCount() > 0 || allApps.tiles().getChildCount() > 0;
-        if (first == null && !chips.isEmpty()) first = chips.get(0);
+        // The chips are GONE while the child lock is on: requesting focus on one left nothing
+        // focused, so the key was dead until the first directional press. Fall back to a chip
+        // only when it can actually take the focus.
+        if (first == null) {
+            for (TextView chip : chips) {
+                if (chip.getVisibility() == View.VISIBLE) {
+                    first = chip;
+                    break;
+                }
+            }
+        }
         if (first != null) first.requestFocus();
     }
 
@@ -1450,9 +1541,12 @@ public final class Home extends Activity {
     }
 
     private void shift(int by) {
+        // moveMode() can end on the same key press that calls this (a package broadcast
+        // re-rendering the row clears `moving`), so never dereference it unguarded.
+        if (moving == null || !(moving.getParent() instanceof ViewGroup)) return;
         ViewGroup strip = (ViewGroup) moving.getParent();
         int from = strip.indexOfChild(moving), to = from + by;
-        if (to < 0 || to >= strip.getChildCount()) return;
+        if (from < 0 || to < 0 || to >= strip.getChildCount()) return;
         ViewGroup.LayoutParams lp = moving.getLayoutParams();
         strip.removeViewAt(from);
         strip.addView(moving, to, lp);

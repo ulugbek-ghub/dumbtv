@@ -16,6 +16,10 @@ source version.env
 
 PKG=tv.dumbtv.home.glass
 GUARD=$PKG/$PKG.Guard
+# Must match res/values/strings.xml guard_label: dumpsys names a service by its label,
+# and scripts/accessibility.sh matches on it. The "(glass)" keeps it apart from the
+# published launcher, so a TV with both installed names one service.
+GUARD_LABEL='dumbtv home button (glass)'
 OLD_GUARD=com.spocky.projengmenu/com.spocky.projengmenu.services.ProjectivyAccessibilityService
 ADB=${ADB:-adb}
 
@@ -230,7 +234,7 @@ source ../../scripts/accessibility.sh
 user=$(sh_ am get-current-user | tr -d '\r')
 bound=0
 for _ in $(seq 1 15); do
-  if sh_ dumpsys accessibility | guard_bound "${user:-0}"; then bound=1; break; fi
+  if sh_ dumpsys accessibility | guard_bound "${user:-0}" "$GUARD_LABEL"; then bound=1; break; fi
   sleep 1
 done
 if [[ $bound == 0 ]]; then

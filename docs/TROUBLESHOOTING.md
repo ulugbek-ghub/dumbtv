@@ -414,6 +414,12 @@ level and switch to `data/fireos6/` on their own.
   `file:///storage/emulated/0/Android/media/dnsfilter.android/dumbtv-blocklist.txt`
   (three slashes), tick Active, OK, and reboot. There is no add button: the
   `<new>` row is how an entry is added.
+
+  This step ends `dnsfilter.sh` with exit code 3, and `all.sh` stops there with
+  the same code rather than going on to the launcher: nothing has checked that the
+  filter is in the DNS path yet. Finish the step, reboot, and run `verify.sh`; once
+  that passes, run the rest of the pass again (`./scripts/launcher.sh`, or
+  `./scripts/all.sh`, which skips nothing it has already done).
 - **The app's screen will not move with the remote.** It is a phone layout
   letterboxed on the TV, and on some TVs it ignores `input tap` too. TAB moves
   through every control in a fixed order: `adb shell input keyevent KEYCODE_TAB`

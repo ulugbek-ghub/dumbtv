@@ -40,6 +40,11 @@ import android.view.accessibility.AccessibilityEvent;
  * Waking from standby resumes whatever was on screen without a new window event. If the last
  * window was the stock home screen, ours is brought up at once. The stock launcher's other
  * screens, such as its settings grid, are left alone, as is a wake before any window was seen.
+ *
+ * The service deliberately does not ask for {@code flagRequestFilterKeyEvents}. On TCL firmware
+ * (Android 11 and 14 G08/G10 builds) merely binding a key-filtering accessibility service makes a
+ * held Volume key step once instead of ramping, and a tap can move two steps; the ramp returns as
+ * soon as key filtering is off. HOME is caught from the stock launcher's window event instead.
  */
 public final class Guard extends AccessibilityService {
     /** Amazon's launcher: Options hands HOME back to it on Fire OS. */

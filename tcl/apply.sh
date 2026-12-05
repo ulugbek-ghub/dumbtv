@@ -17,7 +17,7 @@
 #   ./tcl/apply.sh                 # read-only: shows exactly what would change
 #   ./tcl/apply.sh --apply         # disable the plan on user 0
 #   ./tcl/apply.sh --restore       # re-enable everything this script recorded
-#   ADB_SERIAL=192.168.1.128:5555 ./tcl/apply.sh
+#   ADB_SERIAL=192.0.2.10:5555 ./tcl/apply.sh    (192.0.2.0/24 is the documentation range)
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,12 +51,25 @@ com.tcl.picture
 com.mediatek.wwtv.tvcenter
 com.mediatek.tvinput
 com.mediatek.tv.service
+# Phone remote and phone-app linking. Disabling these is what stopped the phone from
+# pairing; ./tcl/link.sh puts them back, and this list keeps a later --apply from
+# taking them away.
+com.google.android.tv.remote.service
+com.tcl.autopair
+com.tcl.globalkeyoverlay
+com.tcl.magiconnectfree
+com.tcl.smartlink.core
+com.tcl.tv.tclhome_passive
+com.tcl.usercenter
 "
 
 LOGDIR="$REPO/tcl/logs"
 mkdir -p "$LOGDIR"
 LOG="$LOGDIR/$(date +%Y%m%d-%H%M%S)-$MODE.log"
 STATE="$LOGDIR/disabled.txt"
+# Original values of the settings this script changes, one `global key value` per line,
+# so --restore can put them back. Kept in tcl/logs/ like disabled.txt.
+SETTINGS_STATE="$LOGDIR/settings-changed.txt"
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 die() { say "STOP: $*"; exit 1; }
@@ -91,7 +104,50 @@ say "platform: Android TV / Google TV"
 PRESENT="$(adbs shell pm list packages | sed 's/^package://' | tr -d '\r' | sort -u)"
 [[ -n "$PRESENT" ]] || die "pm list packages returned nothing"
 
-# --- 3. build the plan -------------------------------------------------------
+# --- 3b. Bluetooth speakers stay connected -----------------------------------
+# On this TCL build the firmware's RtkDisplayMonitor toggles Bluetooth off by itself
+# (APPLICATION_REQUEST) whenever the display layer or video state changes, which drops
+# a connected A2DP speaker and leaves it off. Every one of those disables lines up with
+# an audio-focus abandon. The TV only treats Bluetooth as a real audio output, and stops
+# switching the radio off, when these say so. Settings only: no package is touched.
+#
+# Verified on a G10 (Android 14) on 2026-12-05: settings were
+#   output_bluetooth_speaker=false, bluetooth_audio_only=false
+# and the speaker dropped roughly every 30-70 min. After both were set to true the
+# route stayed on bt_a2dp.
+BT_SETTINGS="
+global tcl_app_settings_output_bluetooth_speaker true
+global tcl_app_settings_bluetooth_audio_only true
+"
+say ""
+say "== bluetooth speaker =="
+if [[ "$MODE" != "dry" ]]; then : > "$SETTINGS_STATE"; fi
+printf '%s\n' "$BT_SETTINGS" | sed '/^$/d' | while IFS=' ' read -r ns key want; do
+  [[ -z "$key" ]] && continue
+  cur="$(adbs shell settings get "$ns" "$key" | tr -d '\r')"
+  if [[ "$MODE" == "dry" ]]; then
+    printf '  %s %s: %s -> %s\n' "$ns" "$key" "${cur:-null}" "$want"
+    continue
+  fi
+  if [[ "$cur" == "$want" ]]; then
+    say "  $key already $want"
+    continue
+  fi
+  # Record what it was, once, so --restore puts the TV back as it was found.
+  if [[ -z "$(grep -F " $key " "$SETTINGS_STATE" 2>/dev/null)" ]]; then
+    printf '%s %s %s\n' "$ns" "$key" "${cur:-null}" >> "$SETTINGS_STATE"
+  fi
+  printf '$ adb shell settings put %s %s %s\n' "$ns" "$key" "$want" | tee -a "$LOG"
+  adbs shell settings put "$ns" "$key" "$want" | tee -a "$LOG"
+  got="$(adbs shell settings get "$ns" "$key" | tr -d '\r')"
+  if [[ "$got" == "$want" ]]; then
+    say "  $key = $got"
+  else
+    say "SUSPECT: $key is '$got', wanted '$want' -- stop and report this line"
+  fi
+done
+
+# --- 3c. the package plan -----------------------------------------------------
 # Strip comments and trim edges, but KEEP newlines: collapsing them would merge the
 # whole list into one token, which silently defeats the exclusion checks.
 clean_list() {
@@ -149,6 +205,13 @@ fi
 
 # --- 4. restore --------------------------------------------------------------
 if [[ "$MODE" == "restore" ]]; then
+  if [[ -f "$SETTINGS_STATE" ]]; then
+    while IFS=' ' read -r ns key val; do
+      [[ -z "$key" ]] && continue
+      say "settings put $ns $key $val"
+      adbs shell settings put "$ns" "$key" "$val" | tee -a "$LOG"
+    done < "$SETTINGS_STATE"
+  fi
   [[ -f "$STATE" ]] || die "no $STATE to restore from"
   while IFS= read -r p; do
     [[ -z "$p" ]] && continue
@@ -183,7 +246,7 @@ for p in $PLAN; do
   fi
 done
 
-# --- 7. settle before reboot -------------------------------------------------
+# --- 8. settle before reboot -------------------------------------------------
 say ""
 say "waiting 40s so the disabled state is written to disk (low-RAM sets lose it otherwise)"
 sleep 40

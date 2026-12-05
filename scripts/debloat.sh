@@ -73,7 +73,7 @@ disable_pkg() {
     # on a Fire TV Stick 4K Max). The shell may not move a package out of that state,
     # and it is off already, so this is not a failure.
     *"Shell cannot change component state"*)
-      if dev "dumpsys package $p" | grep -q 'User 0:.* enabled=2 '; then
+      if dev_has 'User 0:.* enabled=2 ' "dumpsys package $p"; then
                      printf '  %-46s already disabled by the system\n' "$p"; sysoff=$((sysoff+1))
                      printf '%s\tsystem-disabled\n' "$p" >> "$log"
       else
@@ -159,7 +159,10 @@ done
 # when the owner names Amazon's screensaver, and on TVs older lists debloated.
 step "screensaver"
 dream=$(dream_package)
-if [[ -n $dream ]] && dev 'pm list packages -d' | tr -d '\r' | grep -qx "package:$dream"; then
+# The here-string keeps this out of a pipeline: under pipefail, `dev ... | grep -q` that
+# matched early could fail and take the "unchanged" branch instead.
+off=$(dev 'pm list packages -d' | tr -d '\r') || off=""
+if [[ -n $dream ]] && grep -qxF "package:$dream" <<<"$off"; then
   if present "${AOSP_DREAM%%/*}"; then
     acmd settings put secure screensaver_components "$AOSP_DREAM" >/dev/null
     printf '  %-46s %s\n' "$dream is off" "screensaver is now Android's own ($AOSP_DREAM)"

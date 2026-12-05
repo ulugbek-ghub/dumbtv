@@ -47,6 +47,7 @@ class ConfirmTest(unittest.TestCase):
             env = dict(os.environ, ADB=str(ROOT / 'tests' / 'fake_restore_adb.py'),
                        ADB_SERIAL='test-tv', FAKE_DIR=tmp)
             env.update({s: '1' for s in switches})
+            env["WAIT_SCALE"] = "0"
             # dnsfilter.sh runs with pipefail, which breaks `dev ... | grep -q` checks.
             script = ('set -uo pipefail; source "$1/scripts/lib.sh"; source "$1/scripts/appdata.sh"; '
                       'restore_app_data /dev/null; echo "rc=$?"')

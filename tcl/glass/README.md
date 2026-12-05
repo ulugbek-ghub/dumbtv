@@ -5,12 +5,13 @@ DumbTV Glass is the glass-styled DumbTV home screen, packaged as
 takes over the HOME key with an accessibility Guard, and leaves the stock launcher
 installed and enabled.
 
-It is a plain Java Android launcher. It has no INTERNET permission, no ads, no
-recommended rows, no account and no update checks. It declares
-`SYSTEM_ALERT_WINDOW` for the background HOME launch and
-`KILL_BACKGROUND_PROCESSES` for its Clear RAM button. The legacy usage, boot and
-task permissions are capped at SDK 27 for the Fire OS 6 Keeper, which the Glass
-build does not reach.
+It is a plain Java Android launcher. It has no ads, no recommended rows, no
+account and no update checks. It declares `INTERNET` only for the optional weather
+line, `SYSTEM_ALERT_WINDOW` for the background HOME launch, and the legacy usage,
+boot and task permissions capped at SDK 27 for the Fire OS 6 Keeper, which the
+Glass build does not reach. The old Clear RAM button and its
+`KILL_BACKGROUND_PROCESSES` permission were removed, because a launcher that
+kills other apps is a launcher that fights the TV.
 
 ## Compatibility
 
@@ -163,8 +164,15 @@ Android HOME role names `tv.dumbtv.home.glass`. The role alone is not enough.
    app. OK launches the focused app. HOME after an app returns to DumbTV and
    focuses the first app again.
 
-The Guard only handles HOME; it does not intercept other remote keys. The stock
-launcher remains installed and enabled underneath it.
+The Guard only handles HOME; it does not intercept other remote keys. In
+particular it does **not** request key filtering (`flagRequestFilterKeyEvents`).
+On TCL firmware, merely binding an accessibility service that filters keys makes
+a held Volume key step once instead of ramping, and a single tap can move two
+steps; the TV's own volume handling recovers as soon as key filtering is off.
+That is why HOME is caught from the stock launcher's window event rather than
+from the key itself. The cost is a brief stock-launcher frame on a warm HOME; the
+volume ramp is worth more than hiding that frame. The stock launcher remains
+installed and enabled underneath it.
 
 ## Verify after installation
 
@@ -189,7 +197,9 @@ Do not treat a successful command exit status as proof. Read the values:
 - `min_futurity` should read `0`.
 - `enabled_accessibility_services` should contain
   `tv.dumbtv.home.glass/tv.dumbtv.home.glass.Guard`.
-- `Bound services` should include the Guard, labelled `dumbtv home button`.
+- `Bound services` should include the Guard, labelled `dumbtv home button (glass)`:
+  the `(glass)` keeps it distinct from the main launcher's Guard, so a TV with both
+  installed still names one service.
 - The current focus should be `tv.dumbtv.home.glass/.Home` after HOME.
 - `adb shell pm list packages -e` should still list
   `com.google.android.apps.tv.launcherx`.
@@ -201,11 +211,18 @@ The installer prints the same evidence at the end of a successful run.
 | Remote | Does |
 |---|---|
 | OK | open the focused app or input |
-| D-pad | move focus; HOME refocuses the first tile |
+| D-pad | move focus; holding `<` or `>` glides the row under the focus; HOME refocuses the first tile |
 | Hold OK, or Menu | Move, Rename, Hide, App info |
 | Up from the top row | Options and Settings |
 | Back on the home screen | jump to the first tile |
 | Back on an input | back to the home screen |
+
+The app row is a single horizontal strip in the default `layout=rows` (set in
+`home-glass.conf`). The focused tile is kept centered, and every focus move,
+including the key-repeat while `<` or `>` is held, retargets one continuous
+glide instead of jumping a card at a time. The focus edge, fill wash and soft
+glow fade in together, and unfocused tiles step back so the focused one is the
+only lit surface. `layout=grid` still works, with whole-row vertical scrolling.
 
 Options cycles with D-pad or OK. The settings file is:
 
@@ -219,6 +236,14 @@ Wallpaper and fonts live in the same media folder:
 /sdcard/Android/media/tv.dumbtv.home.glass/wallpaper.png
 /sdcard/Android/media/tv.dumbtv.home.glass/fonts/font-regular.ttf
 ```
+
+A default 3840x2160 snow-mountain wallpaper ships inside the APK, so Background ›
+Image file shows a finished picture before anything is pushed. It is decoded at
+the screen's own resolution, so a 4K panel gets the full image and a 1080p panel
+does not carry a 4K bitmap. A file in the media folder replaces it. Either way
+the picture stays crisp and is drawn under three scrims (top, bottom and left
+edge) rather than a flat dim, so the clock and the pinned Inputs bar always have
+something dark to sit on while the middle keeps its colour.
 
 The installer does not overwrite them. SF Pro is read from the media folder at
 runtime and is not bundled in the APK. A factory reset or a wiped media folder
@@ -284,6 +309,8 @@ that hash. Do not copy the canonical release hash into a Glass release note.
 | HOME still opens the stock launcher | Check that Guard is bound and that `SYSTEM_ALERT_WINDOW`/`AUTO_START` are `allow`. Re-run the installer; do not disable the stock launcher. |
 | `min_futurity` is not `0` | The installer stops. Check `device_config get alarm_manager min_futurity`; do not bypass it with a delayed HOME. |
 | HOME works, then the stock launcher shows | A firmware update or a lost AppOps batch reset the grants. Re-run the installer, then reboot only with the owner's approval. |
+| Holding Volume moves one step; a tap moves two | Another accessibility service is filtering keys. Check `dumpsys accessibility`; its `flagRequestFilterKeyEvents` services are the cause. Do not add that flag back to the Guard. |
+| The phone remote or TCL Home app cannot see the TV | Re-enable the linking packages with `./tcl/link.sh --apply`; it covers the TCL discovery packages and `com.google.android.tv.remote.service`. |
 | TV is asleep during install | Press a button on the remote. `start_home` prints a note if it cannot draw in time. |
 | An app stopped working after the install | This installer changes no app packages. Check the app's own update/login state before changing system packages. |
 
@@ -300,7 +327,7 @@ The old `dumbtvtest` debug tag was removed before the final build.
 | File | What it is |
 |---|---|
 | `src/.../Home.java` | home screen, clock, Apps and Inputs rows, focus |
-| `src/.../Guard.java` | accessibility HOME takeover — pre-emptively covers on cold boot |
+| `src/.../Guard.java` | accessibility HOME takeover — pre-emptively covers on cold boot; no key filtering, so TCL Volume ramps |
 | `src/.../Keeper.java` | legacy Fire OS 6 takeover code; not reached by the Glass build |
 | `src/.../Config.java` | reads and writes `home.conf` |
 | `src/.../Ui.java` | shared colours, type and sizes |

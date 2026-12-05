@@ -1,5 +1,9 @@
-# Hosts that must keep resolving, or the TV stops being useful.
+# Hosts that must keep resolving, or the TV stops being useful. One per category
+# (video, images, app store, artwork) so a filter that broke a whole class of lookups
+# is caught, not just one host.
 www.youtube.com
 i.ytimg.com
+redirector.googlevideo.com
 appstore-tv-prod-na.amazon.com
 m.media-amazon.com
+cdn.clouddrive-aws.amazon.com

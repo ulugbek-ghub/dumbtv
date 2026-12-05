@@ -24,7 +24,7 @@ class LauncherUndoTest(unittest.TestCase):
             log = tmp / "commands.log"
             log.touch()
             env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv",
-                       FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log))
+                       FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log), WAIT_SCALE="0")
             result = subprocess.run(["bash", str(ROOT / "launcher" / "install.sh"), "--undo"],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

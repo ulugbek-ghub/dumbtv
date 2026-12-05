@@ -13,7 +13,7 @@ ui_nodes() {
       printf '%s\n' "$xml" | tr '>' '\n' | grep '<node '
       return 0
     fi
-    sleep 1
+    nap 1
   done
   return 1
 }
@@ -46,7 +46,7 @@ ui_tick() {
   [[ -n $node ]] || return 1
   [[ $node == *'checked="true"'* ]] && return 0
   ui_press "$1" || return 1
-  sleep 1
+  nap 1
   ui_checked "$1"
 }
 

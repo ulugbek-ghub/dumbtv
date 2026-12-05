@@ -14,9 +14,6 @@
     <uses-permission android:name="android.permission.REORDER_TASKS"
         android:maxSdkVersion="27" />
 
-    <!-- Home's Clear RAM button: kill background processes of apps nobody is using. -->
-    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
-
     <!-- Weather fetch from Open-Meteo API for the home screen. -->
     <uses-permission android:name="android.permission.INTERNET" />
 

@@ -104,6 +104,13 @@ note() { printf '  %s\n' "$*" >&2; }
 ask_note() { printf '  %s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# Settling waits: real hardware needs a moment after a package change, a reboot or a key
+# press before the next read is meaningful. The test suite runs the same scripts against a
+# pretend TV that answers instantly, where those waits are pure loss (minutes per run), so
+# it sets WAIT_SCALE=0. Never set it to 0 against a real TV.
+WAIT_SCALE=${WAIT_SCALE:-1}
+nap() { [[ $WAIT_SCALE == 0 ]] && return 0; sleep "$1"; }
+
 dev()  { "$ADB" -s "$SERIAL" shell "$@" 2>&1 </dev/null; }
 dev1() { dev "$@" | head -1 | tr -d '\r'; }
 
@@ -347,7 +354,7 @@ boot_id() { dev1 cat /proc/sys/kernel/random/boot_id; }
 # keeps every change.
 ask_reboot() {
   dev svc power reboot >/dev/null 2>&1 || true
-  sleep 3
+  nap 3
   if [[ $(dev1 echo ok) == ok && -z $(dev1 getprop sys.shutdown.requested) ]]; then
     sleep "${PM_WRITE_SECONDS:-12}"
     dev reboot >/dev/null 2>&1 || true
@@ -364,12 +371,36 @@ adb_reconnect() {
       "$ADB" disconnect "$SERIAL" >/dev/null 2>&1
       "$ADB" connect "$SERIAL" >/dev/null 2>&1
     fi
-    sleep 3
+    nap 3
   done
   die "lost adb to $SERIAL; check the TV is on, then run this again"
 }
 
 list_of() { sed 's/#.*//; s/[[:space:]]*$//' "$1" | awk 'NF'; }
+
+# A name safe to use on disk from a serial (192.0.2.10:5555, G070L81496530P5F) or a hostname.
+slug() { printf '%s' "${1:-unknown}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/_*$//'; }
+
+# Where preflight.sh saves a TV's settings before the pass, for restore.sh to put back:
+# report/settings-before-<serial>-secure.txt. Keyed by serial so a household with two TVs
+# cannot have TV A's values restored onto TV B from a shared report/ folder. An empty
+# serial never reaches here (need_device fills it in); "unknown" keeps the name usable.
+snapshot_file() { printf '%s/settings-before-%s-%s.txt' "$REPORT" "$(slug "$SERIAL")" "$1"; }
+
+# Does a device command's output match $1 (an extended regex)? The output is captured
+# before it is matched, and the match uses a here-string rather than a pipe: every script
+# runs with `set -o pipefail`, and `producer | grep -q` that matches early leaves the
+# producer writing into a closed pipe, which kills it with SIGPIPE (141) and turns the
+# whole pipeline into a failure. That made verify.sh skip a warning it meant to print; the
+# same shape was in debloat.sh and dnsfilter.sh. The capture matters for a second reason:
+# it keeps `dumpsys` output from being cut short mid-read.
+# Call it as: dev_has 'regex' dumpsys package "$p"
+dev_has() {
+  local re=$1 out
+  shift
+  out=$(dev "$@") || true
+  grep -qE "$re" <<<"$out"
+}
 
 # Downloads $2 to $1. GitHub's release CDN sometimes resets the first connection
 # ("curl: (35) Recv failure: Connection reset by peer"), so a run failed and the

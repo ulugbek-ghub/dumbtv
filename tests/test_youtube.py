@@ -61,7 +61,8 @@ class YouTubeTest(unittest.TestCase):
         (tmp / "dumbtv.conf").write_text("YOUTUBE=1\n")
         env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv",
                    FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log), CONF=str(tmp / "dumbtv.conf"),
-                   REPORT=str(tmp / "report"), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+                   REPORT=str(tmp / "report"), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                   WAIT_SCALE="0")
         env.pop("YOUTUBE", None)
         result = subprocess.run(["bash", str(ROOT / "scripts" / "youtube.sh"), "-y", *flags],
                                 env=env, capture_output=True, text=True, timeout=120)

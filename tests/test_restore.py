@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RestoreTest(unittest.TestCase):
-    def run_restore(self, ignores_reboot=False, settings=None, svc_refused=False):
+    def run_restore(self, ignores_reboot=False, settings=None, svc_refused=False,
+                    serial="test-tv:5555", snapshots=None):
         packages = {
             "dnsfilter.android": {"system": False, "enabled": True},
             "com.amazon.tv.acr": {"system": True, "enabled": False},
@@ -35,10 +36,14 @@ class RestoreTest(unittest.TestCase):
             log = tmp / "commands.log"
             log.touch()
             (tmp / "dumbtv.conf").write_text("")
-            env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL="test-tv:5555",
+            report = tmp / "report"
+            report.mkdir()
+            for name, text in (snapshots or {}).items():
+                (report / name).write_text(text)
+            env = dict(os.environ, ADB=str(ROOT / "tests" / "fake_tv.py"), ADB_SERIAL=serial,
                        FAKE_TV_STATE=str(state), FAKE_TV_LOG=str(log),
-                       CONF=str(tmp / "dumbtv.conf"), REPORT=str(tmp / "report"), BOOT_SECONDS="0",
-                       PM_WRITE_SECONDS="0")
+                       CONF=str(tmp / "dumbtv.conf"), REPORT=str(report), BOOT_SECONDS="0",
+                       PM_WRITE_SECONDS="0", WAIT_SCALE="0")
             result = subprocess.run(["bash", str(ROOT / "scripts" / "restore.sh"), "-y"],
                                     env=env, capture_output=True, text=True, timeout=120)
             return result, log.read_text().splitlines(), json.loads(state.read_text())
@@ -99,6 +104,33 @@ class RestoreTest(unittest.TestCase):
         self.assertEqual(commands.count("reboot"), 1)
         self.assertIn("did not restart", result.stdout + result.stderr)
         self.assertNotIn("booted", result.stdout)
+
+    def test_this_tvs_snapshot_is_put_back(self):
+        result, _, state = self.run_restore(snapshots={
+            "settings-before-test-tv_5555-secure.txt":
+                "USAGE_METRICS_UPLOAD_ENABLED=0\nadvertisingIdApp:interestBasedAds:value=0\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = state["settings"]
+        self.assertEqual(settings["secure/USAGE_METRICS_UPLOAD_ENABLED"], "0")
+        self.assertEqual(settings["secure/advertisingIdApp:interestBasedAds:value"], "0")
+
+    def test_another_tvs_snapshot_is_never_used(self):
+        # TV A had these at 0; restore.sh on TV B must not copy them over.
+        result, _, state = self.run_restore(serial="test-tv:5555", snapshots={
+            "settings-before-192_0_2_20_5555-secure.txt": "USAGE_METRICS_UPLOAD_ENABLED=0\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(state["settings"]["secure/USAGE_METRICS_UPLOAD_ENABLED"], "1",
+                         "TV B got TV A's saved value")
+
+    def test_a_snapshot_without_a_serial_is_ignored_and_says_so(self):
+        result, _, state = self.run_restore(snapshots={
+            "settings-before-secure.txt": "USAGE_METRICS_UPLOAD_ENABLED=0\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(state["settings"]["secure/USAGE_METRICS_UPLOAD_ENABLED"], "1")
+        self.assertIn("has no serial", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

@@ -60,16 +60,20 @@ note "see ${DATA#$ROOT/}/$(basename "$(dirname "$(fos never-disable.txt)")")/nev
 step "snapshot before anything changes"
 if [[ $DRY_RUN == 0 ]]; then
   # Only the first run counts: later runs would snapshot the already-tightened
-  # values and destroy the originals restore.sh needs.
-  if [[ -f $REPORT/settings-before-secure.txt ]]; then
-    note "settings snapshot already exists, keeping the original"
+  # values and destroy the originals restore.sh needs. The file is named after the
+  # serial: a household with two TVs shares report/, and one TV's originals must
+  # never be written back onto the other.
+  secure=$(snapshot_file secure)
+  global=$(snapshot_file global)
+  if [[ -f $secure ]]; then
+    note "settings snapshot already exists for $SERIAL, keeping the original"
   else
-    dev 'settings list secure' > "$REPORT/settings-before-secure.txt" 2>/dev/null || true
-    dev 'settings list global' > "$REPORT/settings-before-global.txt" 2>/dev/null || true
-    note "saved to report/ (git-ignored) so restore.sh can put the exact values back"
+    dev 'settings list secure' > "$secure" 2>/dev/null || true
+    dev 'settings list global' > "$global" 2>/dev/null || true
+    note "saved to $(basename "$(dirname "$secure")")/ for $SERIAL, so restore.sh can put the exact values back"
   fi
 else
-  note "[dry-run] would snapshot secure and global settings into report/"
+  note "[dry-run] would snapshot secure and global settings into report/ for $SERIAL"
 fi
 
 step "next"

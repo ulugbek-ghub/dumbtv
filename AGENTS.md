@@ -161,7 +161,9 @@ pictures in a folder outside the repository, never in a commit, and run
 | `SKIP (never-disable list)` | the TV needs it |
 | `SUSPECT` | failed for another reason. Stop and report it; do not add packages to work around it |
 
-`verify.sh` prints a line per check and ends with `all checks passed`:
+`verify.sh` prints a line per check and ends with `all checks passed`. The
+disabled count is read from the TV and varies with the model and with the apps you
+chose to keep, so treat the numbers below as one TV's run, not a target:
 
 ```
 ok         softwareupdates.amazon.com   blocked

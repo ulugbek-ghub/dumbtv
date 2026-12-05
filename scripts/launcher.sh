@@ -35,7 +35,7 @@ confirm "Replace the home screen on $SERIAL?" || die "cancelled"
 ADB=$ADB ADB_SERIAL=$SERIAL "$ROOT/launcher/install.sh" || die "launcher install failed (see above)"
 
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  sleep 1
+  nap 1
   home=$(front_activity)
   [[ $home == "$PKG"/* ]] && break
 done
