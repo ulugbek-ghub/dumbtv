@@ -30,6 +30,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -87,6 +88,8 @@ public final class Home extends Activity {
     private LinearLayout head;
     private TextView clock, date;
     private Meter meter;
+    /** The Christmas garland over the top edge; hidden outside the season. */
+    private Garland garland;
     private Row apps, allApps, inputs;
     private Hero hero;
     /** Options › Home position › Bottom: the empty stretch between the clock and the rows. */
@@ -375,6 +378,8 @@ public final class Home extends Activity {
         hero.start();
         registerReceiver(time, timeFilter);
         tick();
+        // tick() reads the setting and the date again, which is also what restarts the twinkle
+        // after a pause when nothing in the settings changed.
         if (home) focusHome();
     }
 
@@ -389,6 +394,7 @@ public final class Home extends Activity {
         resumed = false;
         inFront = false;
         hero.stop();
+        if (garland != null) garland.stop();
         stopColorAnimation();
         targetColor = 0;
         // A resume that never followed (the activity is going away) would otherwise leave it
@@ -742,10 +748,14 @@ public final class Home extends Activity {
         under.leftMargin = dp(2);
         when.addView(meter, under);
         head.addView(when, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        head.addView(chip(getString(R.string.options), R.drawable.chip_options, R.drawable.chip_options_mark,
+        head.addView(chip(getString(R.string.options), R.drawable.chip_options,
                 v -> startActivity(new Intent(this, Options.class))));
-        head.addView(chip(getString(R.string.settings), R.drawable.chip_settings, R.drawable.chip_settings_mark,
+        head.addView(chip(getString(R.string.settings), R.drawable.chip_settings,
                 v -> openSettings()));
+        head.addView(chip(getString(R.string.wifi), R.drawable.chip_wifi,
+                v -> openTvSettings(Settings.ACTION_WIFI_SETTINGS)));
+        head.addView(chip(getString(R.string.bluetooth), R.drawable.chip_bluetooth,
+                v -> openTvSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
         column.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
         // Home position › Bottom: the page fills the screen (setFillViewport), and this stretch
         // takes what the banner and the rows leave of it, so they sit on the bottom edge. When
@@ -770,6 +780,11 @@ public final class Home extends Activity {
         allApps = new Row(Catalog.ALL_APPS, getString(R.string.row_all_apps), column);
         allApps.setVisible(false);
         inputs = new Row(Catalog.INPUTS, getString(R.string.row_inputs), column);
+
+        // The garland is the last child, so it paints over the page, and it never takes the
+        // focus or a touch: the D-pad reaches the rows underneath it as if it were not there.
+        garland = new Garland(this);
+        root.addView(garland, new FrameLayout.LayoutParams(MATCH, dp(Garland.HEIGHT_DP)));
         return root;
     }
 
@@ -832,64 +847,76 @@ public final class Home extends Activity {
     }
 
     /**
-     * A chip in the corner. Options › Chip style picks its look: the text chip (the default), or
-     * a round icon button whose name shows next to the icon only while it has the focus, so the
-     * corner stays quiet and the remote still says where OK goes. {@code shape} and
-     * {@code mark} are the two layers {@link Ui#chipIcon} tints; {@link #apply} draws them.
+     * One icon in the top bar. The bar is a set of square, evenly styled glyphs, so a chip is
+     * always icon-only: the label lives in the content description, which is what a screen
+     * reader announces and what the tooltip-style focus ring has no room to show.
      */
-    private TextView chip(String label, int shape, int mark, View.OnClickListener click) {
+    private TextView chip(String label, int icon, View.OnClickListener click) {
         TextView v = Ui.text(this, 14, Ui.TEXT, Ui.MEDIUM);
-        v.setTag(new int[] {shape, mark});
+        v.setTag(icon);
         v.setContentDescription(label);
         v.setGravity(Gravity.CENTER);
         v.setFocusable(true);
         v.setClickable(true);
+        // 24dp glyph inside the 48dp plate, so the touch and focus target is the full plate
+        // while the mark keeps the margin the iOS grid uses.
+        v.setCompoundDrawablePadding(0);
+        v.setPadding(dp(12), dp(12), dp(12), dp(12));
         v.setOnClickListener(click);
         v.setOnFocusChangeListener((view, has) -> {
-            chipLook(v, has);
-            view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(110).start();
+            // A short settle rather than a linear tween: the mark lifts as the plate lands, and
+            // the plate itself is instant — focus has to be readable the moment the remote
+            // moves. Starting from the current scale means a fast D-pad re-triggers smoothly
+            // instead of snapping back first.
+            view.animate().scaleX(has ? 1.07f : 1f).scaleY(has ? 1.07f : 1f)
+                    .setDuration(has ? 150 : 210)
+                    .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                    .start();
             if (has) focusBackground(null);
         });
-        chipLook(v, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
-        lp.leftMargin = dp(10);
-        lp.topMargin = dp(6);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        lp.leftMargin = dp(8);
+        lp.topMargin = dp(4);
         v.setLayoutParams(lp);
         chips.add(v);
         return v;
     }
 
-    private boolean iconChips() {
-        return "icons".equals(cfg.get(Config.CHIPS));
-    }
-
-    /** Text and padding for the chip style: the name always for text, on focus only for icons. */
-    private void chipLook(TextView c, boolean focused) {
-        if (!iconChips()) {
-            c.setText(c.getContentDescription());
-            c.setCompoundDrawablePadding(0);
-            c.setPadding(dp(18), dp(9), dp(18), dp(9));
-            return;
+    /**
+     * Shows the garland only when the setting and the date agree, and runs the animation only
+     * while it is actually on screen and the home screen has the focus. The date is read fresh
+     * on every call, so midnight on 10 January, a clock change or a timezone change is taken
+     * care of by the time broadcast that already ticks the clock.
+     */
+    private void showGarland() {
+        if (garland == null) return;
+        boolean show = Season.shows(cfg.get(Config.GARLAND));
+        if ((garland.getVisibility() == View.VISIBLE) != show) {
+            garland.setVisibility(show ? View.VISIBLE : View.GONE);
+            padTop();
         }
-        c.setText(focused ? c.getContentDescription() : "");
-        c.setCompoundDrawablePadding(focused ? dp(8) : 0);
-        c.setPadding(dp(10), dp(10), dp(focused ? 16 : 10), dp(10));
+        if (show && resumed) garland.start();
+        else garland.stop();
     }
 
     private void apply() {
         applied = cfg.version();
         int accent = cfg.accent();
-        boolean icons = iconChips();
         for (TextView c : chips) {
-            Ui.focusStyle(c, accent, 0x14FFFFFF, dp(icons ? 21 : 18));
-            int[] art = (int[]) c.getTag();
-            c.setCompoundDrawablesRelative(icons ? Ui.chipIcon(getDrawable(art[0]), getDrawable(art[1]),
-                    accent, dp(22)) : null, null, null, null);
-            chipLook(c, c.isFocused());
+            Ui.focusStyle(c, accent, 0x00000000, dp(24));
+            // The glyph is the whole button: a bare mark at rest, the accent ink on an accent
+            // plate when the remote lands on it. The tint list follows focus by itself.
+            int art = (int) c.getTag();
+            Drawable icon = getDrawable(art);
+            if (icon != null) {
+                icon.mutate().setTintList(Ui.chipTint(accent));
+                c.setCompoundDrawablesRelative(icon, null, null, null);
+            }
             c.setVisibility(locked() ? View.GONE : View.VISIBLE);
         }
         meter.setVisibility("on".equals(cfg.get(Config.MEMORY)) ? View.VISIBLE : View.GONE);
         meter.setAccent(accent);
+        showGarland();
         hero.setAccent(accent);
         spacer.setVisibility(atBottom() ? View.VISIBLE : View.GONE);
         apps.title.setText(getString("on".equals(cfg.get(Config.ALL_APPS))
@@ -963,12 +990,32 @@ public final class Home extends Activity {
         });
     }
 
+    /** The page's top padding: room for the library banner's taller top when it shows. */
+    private int pageTop() {
+        return heroShown() ? dp(26) : dp(40);
+    }
+
+    /**
+     * Applies the page's top padding, plus the garland's clearance while it shows. Kept in one
+     * place because two callers used to write it directly and would have dropped the clearance.
+     */
+    private void padTop() {
+        int top = pageTop() + (garlandShown() ? dp(Garland.CLEARANCE_DP) : 0);
+        if (column.getPaddingTop() != top) {
+            column.setPadding(0, top, 0, column.getPaddingBottom());
+        }
+    }
+
+    private boolean garlandShown() {
+        return garland != null && garland.getVisibility() == View.VISIBLE;
+    }
+
     private void showLibrary(List<Library.Entry> list) {
         boolean was = heroShown();
         hero.setEntries(list);
         if (was && !heroShown()) focusFirst();
         // A shorter top keeps the clock, banner and apps row on one screen.
-        column.setPadding(0, heroShown() ? dp(26) : dp(40), 0, column.getPaddingBottom());
+        padTop();
         adjustAppRowPosition();
     }
 
@@ -1299,6 +1346,9 @@ public final class Home extends Activity {
         }
         Locale locale = Locale.getDefault();
         date.setText(DateFormat.format(DateFormat.getBestDateTimePattern(locale, "EEEEdMMMM"), now));
+        // The date can pass 10 January while the screen stays open, and this is where the
+        // clock and the date are already refreshed.
+        showGarland();
         if (meter.getVisibility() == View.VISIBLE) {
             meter.update((android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE));
         }
@@ -1382,6 +1432,20 @@ public final class Home extends Activity {
         }
         boolean found = tvSettings.resolveActivity(getPackageManager()) != null;
         launch(found ? tvSettings : new Intent(Settings.ACTION_SETTINGS), null);
+    }
+
+    /**
+     * Opens one section of the TV's own settings, which is where the network and Bluetooth
+     * screens live. If the TV has no standalone screen for it, the main settings page opens
+     * instead, so the button never does nothing.
+     */
+    private void openTvSettings(String action) {
+        Intent section = new Intent(action);
+        if (section.resolveActivity(getPackageManager()) == null) {
+            openSettings();
+            return;
+        }
+        launch(section, null);
     }
 
     private void settingsList() {

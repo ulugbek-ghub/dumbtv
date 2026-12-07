@@ -6,6 +6,8 @@
     <!-- Pantalla de inicio -->
     <string name="options">Opciones</string>
     <string name="settings">Ajustes</string>
+    <string name="wifi">Wi-Fi</string>
+    <string name="bluetooth">Bluetooth</string>
     <string name="row_apps">Apps</string>
     <string name="row_inputs">Entradas</string>
     <string name="row_all_apps">Todas las apps</string>
@@ -133,9 +135,6 @@
     <string name="choice_tile_style">Estilo de mosaicos</string>
     <string name="choice_tile_style_original">Original</string>
     <string name="choice_tile_style_afterglow">Afterglow</string>
-    <string name="choice_chips">Estilo de botones</string>
-    <string name="choice_chips_text">Texto</string>
-    <string name="choice_chips_icons">Iconos</string>
     <string name="choice_all_apps">Sección Todas las apps</string>
     <string name="choice_all_apps_off">Oculta</string>
     <string name="choice_all_apps_on">Visible</string>
@@ -145,4 +144,8 @@
     <string name="choice_library">Banner de biblioteca</string>
     <string name="choice_library_on">Visible</string>
     <string name="choice_library_off">Oculto</string>
+    <string name="choice_garland">Guirnalda navideña</string>
+    <string name="choice_garland_on">Visible</string>
+    <string name="choice_garland_off">Oculto</string>
+    <string name="garland_note">Aparece del 1 de diciembre al 10 de enero, sea cual sea este ajuste</string>
 </resources>

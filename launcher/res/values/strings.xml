@@ -8,6 +8,8 @@
     <!-- Home screen -->
     <string name="options">Options</string>
     <string name="settings">Settings</string>
+    <string name="wifi">Wi-Fi</string>
+    <string name="bluetooth">Bluetooth</string>
     <string name="row_apps">Apps</string>
     <string name="row_inputs">Inputs</string>
     <string name="row_all_apps">All apps</string>
@@ -136,9 +138,6 @@
     <string name="choice_tile_style">App tile style</string>
     <string name="choice_tile_style_original">Original</string>
     <string name="choice_tile_style_afterglow">Afterglow</string>
-    <string name="choice_chips">Chip style</string>
-    <string name="choice_chips_text">Text</string>
-    <string name="choice_chips_icons">Icons</string>
     <string name="choice_all_apps">All apps section</string>
     <string name="choice_all_apps_off">Hidden</string>
     <string name="choice_all_apps_on">Shown</string>
@@ -148,4 +147,8 @@
     <string name="choice_library">Library banner</string>
     <string name="choice_library_on">Shown</string>
     <string name="choice_library_off">Hidden</string>
+    <string name="choice_garland">Christmas garland</string>
+    <string name="choice_garland_on">Shown</string>
+    <string name="choice_garland_off">Hidden</string>
+    <string name="garland_note">Shows from 1 December to 10 January, whatever this is set to</string>
 </resources>

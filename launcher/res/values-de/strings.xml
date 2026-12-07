@@ -6,6 +6,8 @@
     <!-- Home screen -->
     <string name="options">Optionen</string>
     <string name="settings">Einstellungen</string>
+    <string name="wifi">WLAN</string>
+    <string name="bluetooth">Bluetooth</string>
     <string name="row_apps">Apps</string>
     <string name="row_inputs">Eingänge</string>
     <string name="row_all_apps">Alle Apps</string>
@@ -134,9 +136,6 @@
     <string name="choice_tile_style">Design der App-Kachel</string>
     <string name="choice_tile_style_original">Original</string>
     <string name="choice_tile_style_afterglow">Afterglow</string>
-    <string name="choice_chips">Stil der Schaltflächen</string>
-    <string name="choice_chips_text">Text</string>
-    <string name="choice_chips_icons">Symbole</string>
     <string name="choice_all_apps">Bereich Alle Apps</string>
     <string name="choice_all_apps_off">Ausgeblendet</string>
     <string name="choice_all_apps_on">Angezeigt</string>
@@ -146,4 +145,8 @@
     <string name="choice_library">Bibliotheksbanner</string>
     <string name="choice_library_on">Angezeigt</string>
     <string name="choice_library_off">Ausgeblendet</string>
+    <string name="choice_garland">Weihnachtsgirlande</string>
+    <string name="choice_garland_on">Angezeigt</string>
+    <string name="choice_garland_off">Ausgeblendet</string>
+    <string name="garland_note">Erscheint vom 1. Dezember bis 10. Januar, unabhängig von dieser Einstellung</string>
 </resources>

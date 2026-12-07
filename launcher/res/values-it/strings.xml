@@ -6,6 +6,8 @@
     <!-- Home screen -->
     <string name="options">Opzioni</string>
     <string name="settings">Impostazioni</string>
+    <string name="wifi">Wi-Fi</string>
+    <string name="bluetooth">Bluetooth</string>
     <string name="row_apps">App</string>
     <string name="row_inputs">Ingressi</string>
     <string name="row_all_apps">Tutte le app</string>
@@ -134,9 +136,6 @@
     <string name="choice_tile_style">Stile tessere app</string>
     <string name="choice_tile_style_original">Originale</string>
     <string name="choice_tile_style_afterglow">Afterglow</string>
-    <string name="choice_chips">Stile pulsanti</string>
-    <string name="choice_chips_text">Testo</string>
-    <string name="choice_chips_icons">Icone</string>
     <string name="choice_all_apps">Sezione Tutte le app</string>
     <string name="choice_all_apps_off">Nascosta</string>
     <string name="choice_all_apps_on">Visibile</string>
@@ -146,4 +145,8 @@
     <string name="choice_library">Banner libreria</string>
     <string name="choice_library_on">Visibile</string>
     <string name="choice_library_off">Nascosto</string>
+    <string name="choice_garland">Ghirlanda di Natale</string>
+    <string name="choice_garland_on">Visibile</string>
+    <string name="choice_garland_off">Nascosto</string>
+    <string name="garland_note">Compare dal 1 dicembre al 10 gennaio, qualunque sia questa impostazione</string>
 </resources>

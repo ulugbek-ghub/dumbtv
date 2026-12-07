@@ -127,7 +127,11 @@ public final class Options extends Activity {
                     && !"image".equals(cfg.get(Config.BACKGROUND))
                     && !"adaptive-tint".equals(cfg.get(Config.BACKGROUND))
                     || c == Config.SWITCH && "off".equals(cfg.get(Config.INPUTS))
-                    || c == Config.ALL_APPS && "on".equals(cfg.get(Config.LOCK));
+                    || c == Config.ALL_APPS && "on".equals(cfg.get(Config.LOCK))
+                    // The row is dimmed when the garland cannot show: turned off, or out of
+                    // season, where the date overrides the setting.
+                    || c == Config.GARLAND
+                    && ("off".equals(cfg.get(Config.GARLAND)) || !Season.inSeason());
             row.setAlpha(off ? 0.4f : 1f);
         };
         row.setOnFocusChangeListener((v, has) -> show.run());
@@ -147,6 +151,11 @@ public final class Options extends Activity {
         if (c == Config.LOCK && "on".equals(cfg.get(c))) {
             Toast.makeText(this, getString(R.string.lock_on, (int) (Home.UNLOCK_MS / 1000)),
                     Toast.LENGTH_LONG).show();
+        }
+        if (c == Config.GARLAND) {
+            // The row is the only place the cut-off is visible, and it surprises people who
+            // turn it on in July: say when it shows, not just whether it is wanted.
+            Toast.makeText(this, getString(R.string.garland_note), Toast.LENGTH_LONG).show();
         }
         return true;
     }

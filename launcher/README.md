@@ -45,7 +45,7 @@ Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
 | Hold OK, or ☰ Menu | Move, Rename, Icon (with an icon pack chosen), Hide, App info |
 | With Child lock on: hold ☰ Menu for 3 s | Options |
 | Move mode | ◀ ▶ moves the tile, ▲ ▼ moves it a line in the grid, any other key drops it |
-| Up from the top row | Options and Settings |
+| Up from the top row | Options, Settings, Wi-Fi and Bluetooth |
 | Back on the home screen | jump to the first tile |
 | On an input: Back | back to the home screen |
 | On an input: ☰ Menu | show the input's name again |
@@ -66,7 +66,7 @@ you open an app. On Fire OS 7 and 8 the Settings button opens Amazon's settings 
 | Accent | white, blue, cyan, green, amber, red, pink, violet |
 | Tiles | small, medium, large |
 | Layout | rows, or a grid that wraps to as many columns as fit |
-| Home position | top (default), bottom: the clock, Options and Settings stay at the top and the rows (with the library banner) move down to the bottom edge, leaving the middle of the screen to the background. Rows that fill the screen anyway stay where they are and scroll as with top |
+| Home position | top (default), bottom: the clock and the four top-bar icons stay at the top and the rows (with the library banner) move down to the bottom edge, leaving the middle of the screen to the background. Rows that fill the screen anyway stay where they are and scroll as with top |
 | App order | your order, or recently used: the apps row re-sorts on each return home, newest first. It counts apps opened from dumbtv home, plus apps opened any other way (voice, another app) on Fire OS 6, where the launcher already has usage access. Apps never opened keep your order after the rest |
 | All apps section | hidden (default), shown: a separate alphabetical list of every launchable app below your pinned apps. Child lock hides this section |
 | App names | on focus, always, never |
@@ -76,9 +76,9 @@ you open an app. On Fire OS 7 and 8 the Settings button opens Amazon's settings 
 | Open inputs with | Automatic, the TV's app, dumbtv home (see below) |
 | Background | black, graphite, midnight, image, adaptive, adaptive tint |
 | Image dim, wallpaper rotation | for image backgrounds |
-| Child lock | off, on: hides Options and Settings and turns off Hold OK and ☰ Menu on tiles, so the home screen only opens apps and inputs (see below) |
+| Child lock | off, on: hides the four top-bar icons and turns off Hold OK and ☰ Menu on tiles, so the home screen only opens apps and inputs (see below) |
 | App tile style | original (default), Afterglow: uppercase names inside the tile, a brand-color fade into black, a grayscale installed app icon in the corner, and a thin focus border |
-| Chip style | text (default), icons: Options and Settings become round icon buttons whose knobs and gear hub take the accent color; the name shows next to the icon while it has the focus |
+| Top bar | four bare glyphs in the corner: Options, Settings, Wi-Fi and Bluetooth. Solid shapes rather than outlines, so they hold up from the sofa; nothing is drawn behind them at rest, and the focused one gets an accent plate with the ink colour cut into it. The remote's info key or a screen reader speaks its name |
 | Library banner | shown (default), hidden. It only appears once a library folder holds titles (see below) |
 | Icon pack | off, or an installed icon pack; reads "None installed" until one is ([Icon packs](#icon-packs)) |
 
@@ -128,7 +128,7 @@ separate choices.
 
 ## Child lock
 
-For a TV children use. **Options › Child lock › On** hides the Options and Settings
+For a TV children use. **Options › Child lock › On** hides the top-bar icons
 buttons and turns off Hold OK and ☰ Menu on tiles, so nobody can move, rename or hide
 a tile, or reach App info, from the home screen. Apps and inputs open as usual.
 
@@ -309,6 +309,32 @@ else `sips` on macOS, else not at all; an optional `crop.conf` of `image fractio
 moves the crop, 0 top to 1 bottom), asks before it replaces the TV's library folder, and
 returns to the home screen so the banner reloads. Pictures must sit beside
 `library.conf`; a name with a `/` is skipped.
+
+### Christmas garland
+
+From 1 December to 10 January the home screen carries a garland along the top edge:
+feathered pine sprays in a shallow swag, glossy holly with red berries, glossy baubles
+on cords — red with a wrapped white ribbon, a snowflake or a star, and the odd green
+one — and warm fairy lights that twinkle with a four-point star. It is on by default;
+Options › Christmas garland hides it for the season.
+
+- **The date decides, not the setting.** On 11 January it is gone whatever the row
+  says, and it does not come back until 1 December. The date is read on every check,
+  never cached, so a clock change, a timezone change, or a TV that was asleep through
+  midnight is handled by the `TIME_TICK`/`TIME_CHANGED`/`TIMEZONE_CHANGED` broadcasts
+  the clock already listens for.
+- **It cannot take the remote.** The view is not focusable or clickable, so ▲ ▼ ◀ ▶
+  and OK reach the rows underneath it as if it were not there.
+- **It does not cover text.** While it shows, the page's top padding grows by the
+  deepest a bauble hangs, so the clock and the chips sit clear of the ornaments.
+- **It is cheap.** The sprays, holly and berries are painted once into a bitmap and
+  blitted; only the bulbs and the baubles are live, at 30 frames a second rather than
+  60. The animation stops on pause and starts on resume, and the bitmaps are released
+  when the view leaves the window.
+
+`Season.java` holds the rule on its own, with no Android dependency, so
+`launcher/tests/SeasonTest.java` can check 25 December, 1 January, 10 January and
+11 January on the host.
 
 ### Fire OS 8: where adb can write
 

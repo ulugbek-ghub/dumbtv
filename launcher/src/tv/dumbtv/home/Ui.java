@@ -4,9 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
 import android.widget.TextView;
@@ -47,7 +45,11 @@ final class Ui {
         return d;
     }
 
-    /** Accent fill when focused, a faint fill otherwise. */
+    /**
+     * Accent fill when focused, nothing at all otherwise. The top-bar glyphs are bare marks on
+     * the bar, like the ones on a phone's status bar: a plate behind them at rest would read as
+     * a button in a box, and the bar already has the clock beside it for that weight.
+     */
     static void focusStyle(TextView v, int accent, int idle, float radius) {
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[] {android.R.attr.state_focused}, round(accent, radius));
@@ -57,15 +59,12 @@ final class Ui {
     }
 
     /**
-     * A chip icon to go with {@link #focusStyle}: {@code shape} in the chip's text colour and
-     * {@code mark} in the accent, both turning the ink colour on the accent fill when focused.
+     * The tint for a top-bar glyph: the ink of the accent while focused, because the glyph
+     * then sits on an accent plate; near-white otherwise, on the bar itself. The state change
+     * is instant, so the remote never feels laggy while the plate is still arriving.
      */
-    static Drawable chipIcon(Drawable shape, Drawable mark, int accent, int size) {
-        shape.mutate().setTintList(focused(ink(accent), 0xD9FFFFFF));
-        mark.mutate().setTintList(focused(ink(accent), accent));
-        LayerDrawable d = new LayerDrawable(new Drawable[] {shape, mark});
-        d.setBounds(0, 0, size, size);
-        return d;
+    static ColorStateList chipTint(int accent) {
+        return focused(ink(accent), 0xD9FFFFFF);
     }
 
     private static ColorStateList focused(int on, int off) {
