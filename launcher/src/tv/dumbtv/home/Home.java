@@ -858,25 +858,25 @@ public final class Home extends Activity {
         v.setGravity(Gravity.CENTER);
         v.setFocusable(true);
         v.setClickable(true);
-        // 24dp glyph inside the 48dp plate, so the touch and focus target is the full plate
-        // while the mark keeps the margin the iOS grid uses.
+        // A round button: 24dp glyph in a 48dp circle. The disc hugs the mark with just
+        // enough air that it never looks clipped, and 48dp is a comfortable target for a
+        // remote's arrow keys.
         v.setCompoundDrawablePadding(0);
         v.setPadding(dp(12), dp(12), dp(12), dp(12));
         v.setOnClickListener(click);
         v.setOnFocusChangeListener((view, has) -> {
-            // A short settle rather than a linear tween: the mark lifts as the plate lands, and
-            // the plate itself is instant — focus has to be readable the moment the remote
-            // moves. Starting from the current scale means a fast D-pad re-triggers smoothly
-            // instead of snapping back first.
-            view.animate().scaleX(has ? 1.07f : 1f).scaleY(has ? 1.07f : 1f)
+            // The disc itself is instant — focus has to be readable the moment the remote
+            // moves. Only the lift eases, and it starts from the current scale so a fast D-pad
+            // re-triggers smoothly instead of snapping back first.
+            view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f)
                     .setDuration(has ? 150 : 210)
                     .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
                     .start();
             if (has) focusBackground(null);
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(48));
-        lp.leftMargin = dp(8);
-        lp.topMargin = dp(4);
+        lp.leftMargin = dp(6);
+        lp.topMargin = dp(2);
         v.setLayoutParams(lp);
         chips.add(v);
         return v;
@@ -903,13 +903,13 @@ public final class Home extends Activity {
         applied = cfg.version();
         int accent = cfg.accent();
         for (TextView c : chips) {
-            Ui.focusStyle(c, accent, 0x00000000, dp(24));
-            // The glyph is the whole button: a bare mark at rest, the accent ink on an accent
-            // plate when the remote lands on it. The tint list follows focus by itself.
+            Ui.discStyle(c, this);
+            // The glyph is the whole button: white in both states, so the black disc under
+            // the focused one is what says the remote is here.
             int art = (int) c.getTag();
             Drawable icon = getDrawable(art);
             if (icon != null) {
-                icon.mutate().setTintList(Ui.chipTint(accent));
+                icon.mutate().setTintList(Ui.chipTint());
                 c.setCompoundDrawablesRelative(icon, null, null, null);
             }
             c.setVisibility(locked() ? View.GONE : View.VISIBLE);
