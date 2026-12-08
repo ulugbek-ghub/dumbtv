@@ -2,11 +2,11 @@ package tv.dumbtv.home.glass;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
+import android.view.View;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.TextView;
@@ -109,11 +109,6 @@ final class Ui {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
     }
 
-    /** Black on light accents, white on dark ones. */
-    static int ink(int color) {
-        return Color.luminance(color) > 0.5f ? 0xFF000000 : 0xFFFFFFFF;
-    }
-
     static TextView text(Context c, float sp, int color, Typeface face) {
         TextView v = new TextView(c);
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
@@ -130,22 +125,42 @@ final class Ui {
         return d;
     }
 
-    /** Accent fill when focused, a faint fill otherwise. The hairline edge makes it glass. */
-    static void focusStyle(TextView v, int accent, int idle, float radius) {
-        float hair = Math.max(1f, v.getResources().getDisplayMetrics().density);
+    /**
+     * A top-bar button: a bare glyph at rest, and a solid black disc under the one the remote
+     * is on. The disc carries a hairline of light around its edge, because a black circle on
+     * this bar is otherwise the same black as the bar and the selection would read as nothing
+     * at all; on a wallpaper it is what stops the circle bleeding into a dark patch of the
+     * picture. The glyph stays white in both states, which is what makes the disc read as the
+     * selection rather than as a second style.
+     */
+    static void discStyle(View v, Context c) {
+        float hair = Math.max(1f, c.getResources().getDisplayMetrics().density);
+
+        GradientDrawable rest = new GradientDrawable();
+        rest.setShape(GradientDrawable.OVAL);
+        rest.setColor(0x00000000);
+
+        GradientDrawable focused = new GradientDrawable();
+        focused.setShape(GradientDrawable.OVAL);
+        focused.setColor(0xFF000000);
+        focused.setStroke(Math.round(hair), 0x38FFFFFF);
+
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[] {android.R.attr.state_focused}, stroke(accent, 0x55FFFFFF, radius, hair));
-        bg.addState(new int[0], stroke(idle, 0x33FFFFFF, radius, hair));
+        bg.addState(new int[] {android.R.attr.state_focused}, focused);
+        bg.addState(new int[0], rest);
         v.setBackground(bg);
-        v.setTextColor(new ColorStateList(
-                new int[][] {{android.R.attr.state_focused}, {}},
-                new int[] {ink(accent), 0xD9FFFFFF}));
+        // A freshly installed state list starts on its default state and only switches when the
+        // view's state changes. A chip can already hold the focus by then — it is focusable from
+        // the moment it is built — and it would sit there with no disc until the remote moved.
+        // Asking for the current state now lines the two up.
+        v.refreshDrawableState();
     }
 
-    /** A rounded fill with a hairline stroke: the edge is what reads as a pane of glass. */
-    static GradientDrawable stroke(int fill, int line, float radius, float width) {
-        GradientDrawable d = round(fill, radius);
-        d.setStroke(Math.max(1, Math.round(width)), line);
-        return d;
+    /**
+     * The tint for a top-bar glyph. It is white in both states: the selection is the black
+     * disc behind it, not a change of ink, so the mark looks the same picked up as put down.
+     */
+    static ColorStateList chipTint() {
+        return ColorStateList.valueOf(0xF2FFFFFF);
     }
 }

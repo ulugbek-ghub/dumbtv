@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Bluetooth: the rune as seven filled bars — the vertical stem, the two right-hand chevrons,
+  and the two left diagonals that meet it at the centre. Those left diagonals are what make it
+  read as the rune rather than as a letter B. Round caps on both ends keep the joins solid; the
+  bars are explicit polygons, not a stroked polyline, because some TV GPUs draw strokes thinner
+  than a phone does and the glyph then fades at the distance the sofa sits.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.7,1.4L10.7,22.4L12.7,22.4L12.7,1.4ZM10.7,1.4A1,1 0 1 0 12.7,1.4A1,1 0 1 0 10.7,1.4ZM10.7,22.4A1,1 0 1 0 12.7,22.4A1,1 0 1 0 10.7,22.4ZM10.96,2.07L16.26,7.87L17.74,6.53L12.44,0.73ZM10.7,1.4A1,1 0 1 0 12.7,1.4A1,1 0 1 0 10.7,1.4ZM16,7.2A1,1 0 1 0 18,7.2A1,1 0 1 0 16,7.2ZM16.34,6.45L11.04,11.15L12.36,12.65L17.66,7.95ZM16,7.2A1,1 0 1 0 18,7.2A1,1 0 1 0 16,7.2ZM10.7,11.9A1,1 0 1 0 12.7,11.9A1,1 0 1 0 10.7,11.9ZM11,12.61L16.3,17.81L17.7,16.39L12.4,11.19ZM10.7,11.9A1,1 0 1 0 12.7,11.9A1,1 0 1 0 10.7,11.9ZM16,17.1A1,1 0 1 0 18,17.1A1,1 0 1 0 16,17.1ZM16.29,16.39L10.99,21.69L12.41,23.11L17.71,17.81ZM16,17.1A1,1 0 1 0 18,17.1A1,1 0 1 0 16,17.1ZM10.7,22.4A1,1 0 1 0 12.7,22.4A1,1 0 1 0 10.7,22.4ZM5.36,7.97L11.06,12.67L12.34,11.13L6.64,6.43ZM5,7.2A1,1 0 1 0 7,7.2A1,1 0 1 0 5,7.2ZM10.7,11.9A1,1 0 1 0 12.7,11.9A1,1 0 1 0 10.7,11.9ZM6.67,17.84L12.37,12.64L11.03,11.16L5.33,16.36ZM5,17.1A1,1 0 1 0 7,17.1A1,1 0 1 0 5,17.1ZM10.7,11.9A1,1 0 1 0 12.7,11.9A1,1 0 1 0 10.7,11.9Z" />
+</vector>

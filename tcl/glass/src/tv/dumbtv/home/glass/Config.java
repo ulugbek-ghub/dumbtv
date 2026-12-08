@@ -111,7 +111,15 @@ final class Config {
             new String[] {"off", "on"},
             new String[] {"Off", "On"});
 
-    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, CLOCK, WEATHER, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK};
+    /**
+     * The Christmas garland over the top edge. On by default: in season it appears, out of
+     * season it does not, so nobody has to turn it off in the new year.
+     */
+    static final Choice GARLAND = new Choice("garland", "Christmas garland", "on",
+            new String[] {"on", "off"},
+            new String[] {"Shown", "Hidden"});
+
+    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, CLOCK, WEATHER, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, GARLAND};
 
     /** Folder of wallpapers, next to home.conf, that Background › Image file rotates through. */
     static final String WALLPAPERS = "wallpapers";

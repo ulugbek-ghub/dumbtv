@@ -112,6 +112,24 @@ jobs:
           id=$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging tcl/glass/build/dumbtv-home.apk \
                | sed -nE "s/^package: name='([^']+)'.*/\1/p")
           [ "$id" = "tv.dumbtv.home.glass" ] || { echo "expected tv.dumbtv.home.glass, found '$id'"; exit 1; }
+      - name: the glass sources pass their host tests
+        run: |
+          # These were never wired in, and three of them had drifted out of date against a
+          # changed package. They are compiled from a copy in the right package so the test
+          # files stay where they are.
+          jar="$ANDROID_HOME/platforms/android-34/android.jar"
+          src=tcl/glass/src/tv/dumbtv/home/glass
+          rm -rf /tmp/glass-src /tmp/glass-out && mkdir -p /tmp/glass-src /tmp/glass-out
+          for t in FocusColorTest MeterTest RecentTest SeasonTest; do
+            sed 's/^package tv\.dumbtv\.home;/package tv.dumbtv.home.glass;/' \
+              "tcl/glass/tests/$t.java" > "/tmp/glass-src/$t.java"
+          done
+          javac -d /tmp/glass-out -cp "$jar" "$src"/Item.java "$src"/Recent.java \
+            "$src"/FocusColor.java "$src"/Config.java "$src"/Ui.java "$src"/Meter.java \
+            "$src"/Season.java /tmp/glass-src/*.java
+          for t in FocusColorTest MeterTest RecentTest SeasonTest; do
+            java -cp "/tmp/glass-out:$jar" "tv.dumbtv.home.glass.$t"
+          done
       - name: no private addresses or hardware ids
         run: |
           # Device logs and screenshots in tcl/ hold a real household's identifiers and are

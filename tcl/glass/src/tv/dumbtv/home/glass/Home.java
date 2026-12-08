@@ -70,7 +70,7 @@ public final class Home extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService colorIo = Executors.newSingleThreadExecutor();
-    private final List<TextView> chips = new ArrayList<>();
+    private final List<ImageView> chips = new ArrayList<>();
     private Config cfg;
     private TvInputManager tv;
     private int applied = -1, appsGeneration;
@@ -89,11 +89,15 @@ public final class Home extends Activity {
     private int weatherCode = -1;
     private Runnable weatherRunner;
     private Meter meter;
+    /** The scrolling column of the page: the head and the app rows. */
+    private LinearLayout column;
     private Row apps, inputs;
     private Map<String, Long> recent = new HashMap<>();
     private Tile moving;
     /** The app tile a trip up to Options or Settings comes back to. */
     private String lastAppId;
+    /** The Christmas garland over the top edge; hidden outside the season. */
+    private Garland garland;
     private int lastAppIndex = -1;
     private String wallKey;
     private String backgroundMode;
@@ -462,6 +466,7 @@ public final class Home extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (garland != null) garland.stop();
         stopColorAnimation();
         targetColor = 0;
         unregisterReceiver(time);
@@ -741,7 +746,7 @@ public final class Home extends Activity {
         page.setClipToPadding(false);
         page.addView(clip(scroll), new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
-        LinearLayout column = new LinearLayout(this) {
+        column = new LinearLayout(this) {
             @Override
             public View focusSearch(View focused, int direction) {
                 if (direction == View.FOCUS_DOWN && chips.contains(focused)) {
@@ -783,8 +788,13 @@ public final class Home extends Activity {
         under.leftMargin = dp(2);
         when.addView(meter, under);
         head.addView(when, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        head.addView(chip("Options", v -> startActivity(new Intent(this, Options.class))));
-        head.addView(chip("Settings", v -> openSettings()));
+        head.addView(chip("Options", R.drawable.chip_options,
+                v -> startActivity(new Intent(this, Options.class))));
+        head.addView(chip("Settings", R.drawable.chip_settings, v -> openSettings()));
+        head.addView(chip("Wi-Fi", R.drawable.chip_wifi,
+                v -> openTvSettings(Settings.ACTION_WIFI_SETTINGS)));
+        head.addView(chip("Bluetooth", R.drawable.chip_bluetooth,
+                v -> openTvSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
         column.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         apps = new Row(Catalog.APPS, "Ilovalar", column);
@@ -808,6 +818,11 @@ public final class Home extends Activity {
         page.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         root.addView(page, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        // The garland is the last child, so it paints over the page, and it never takes the
+        // focus: the remote must keep moving through the tiles with it up.
+        garland = new Garland(this);
+        root.addView(garland, new FrameLayout.LayoutParams(MATCH, dp(Garland.HEIGHT_DP)));
         return root;
     }
 
@@ -847,40 +862,84 @@ public final class Home extends Activity {
         return "on".equals(cfg.get(Config.LOCK));
     }
 
-    private TextView chip(String label, View.OnClickListener click) {
-        TextView v = Ui.text(this, 14, Ui.TEXT, Ui.MEDIUM);
-        v.setText(label);
-        v.setLetterSpacing(0.01f);
-        v.setGravity(Gravity.CENTER);
-        v.setPadding(dp(22), dp(11), dp(22), dp(11));
+    /**
+     * One top-bar button: a round, icon-only mark. The label lives in the content description,
+     * which is what a screen reader announces, because the circle is too small to hold text.
+     */
+    private ImageView chip(String label, int icon, View.OnClickListener click) {
+        // An ImageView, not a TextView with a compound drawable. On this TV a text view with no
+        // text never laid its compound drawable out, so the button took the focus and stayed
+        // blank; an ImageView is the right view for a mark with no label anyway.
+        ImageView v = new ImageView(this);
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setImageResource(icon);
+        v.setImageTintList(Ui.chipTint());
+        v.setContentDescription(label);
+        // A round button: 24dp glyph in a 48dp circle, so the focused disc hugs the mark with
+        // just enough air that it never looks clipped.
+        v.setPadding(dp(12), dp(12), dp(12), dp(12));
         v.setFocusable(true);
         v.setClickable(true);
         v.setDefaultFocusHighlightEnabled(false);
         v.setOnClickListener(click);
         v.setOnFocusChangeListener((view, has) -> {
-            // The lift is instant enough to read as a press, and the shadow sells the glass.
-            view.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f)
-                    .setDuration(has ? 110 : 180).setInterpolator(Ui.ease()).start();
-            view.setElevation(has ? dp(8) : 0f);
+            // The disc itself is instant — focus has to be readable the moment the remote
+            // moves. Only the lift eases, and it starts from the current scale so a fast D-pad
+            // re-triggers smoothly instead of snapping back first.
+            view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f)
+                    .setDuration(has ? 150 : 210).setInterpolator(Ui.ease()).start();
             if (has) focusBackground(null);
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, WRAP);
-        lp.leftMargin = dp(12);
-        lp.topMargin = dp(8);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        lp.leftMargin = dp(6);
+        lp.topMargin = dp(2);
         v.setLayoutParams(lp);
         chips.add(v);
         return v;
     }
 
+    /**
+     * Shows the garland only when the setting and the date agree, and runs the animation only
+     * while the screen is actually up. Called from apply() and from every tick, so a TV left
+     * on across midnight on 10 January puts it away by itself.
+     */
+    private void showGarland() {
+        if (garland == null) return;
+        boolean show = Season.shows(cfg.get(Config.GARLAND));
+        if ((garland.getVisibility() == View.VISIBLE) != show) {
+            garland.setVisibility(show ? View.VISIBLE : View.GONE);
+            padTop();
+        }
+        if (show && resumed) garland.start();
+        else garland.stop();
+    }
+
+    private boolean garlandShown() {
+        return garland != null && garland.getVisibility() == View.VISIBLE;
+    }
+
+    /**
+     * The page's top padding, plus the garland's clearance while it shows. Kept in one place
+     * so the head and the rows never drift out from under the decoration.
+     */
+    private void padTop() {
+        if (column == null) return;
+        int top = dp(48) + (garlandShown() ? dp(Garland.CLEARANCE_DP) : 0);
+        if (column.getPaddingTop() != top) {
+            column.setPadding(0, top, 0, column.getPaddingBottom());
+        }
+    }
+
     private void apply() {
         applied = cfg.version();
         int accent = cfg.accent();
-        for (TextView c : chips) {
-            Ui.focusStyle(c, accent, 0x1AFFFFFF, dp(24));
+        for (ImageView c : chips) {
+            Ui.discStyle(c, this);
             c.setVisibility(locked() ? View.GONE : View.VISIBLE);
         }
         meter.setVisibility("on".equals(cfg.get(Config.MEMORY)) ? View.VISIBLE : View.GONE);
         meter.setAccent(accent);
+        showGarland();
         render(apps);
         render(inputs);
         background();
@@ -1141,7 +1200,7 @@ public final class Home extends Activity {
         // The chips are GONE under the child lock: focusing one left nothing focused, so the
         // first key press did nothing until the focus moved on its own.
         if (first == null) {
-            for (TextView chip : chips) {
+            for (ImageView chip : chips) {
                 if (chip.getVisibility() == View.VISIBLE) {
                     first = chip;
                     break;
@@ -1193,6 +1252,9 @@ public final class Home extends Activity {
         if (meter.getVisibility() == View.VISIBLE) {
             meter.update((android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE));
         }
+        // The date decides whether the garland is up, and it can change while the screen
+        // stays on; so can the clock. Both are cheap and only act on a change.
+        showGarland();
         // hourly and time-of-day rotations change while the screen stays open; a no-op otherwise
         background();
     }
@@ -1390,6 +1452,20 @@ public final class Home extends Activity {
                 .addCategory("android.intent.category.LEANBACK_SETTINGS");
         boolean found = tvSettings.resolveActivity(getPackageManager()) != null;
         launch(found ? tvSettings : new Intent(Settings.ACTION_SETTINGS), null);
+    }
+
+    /**
+     * Opens one section of the TV's own settings, which is where the network and Bluetooth
+     * screens live. If the TV has no standalone screen for it, the main settings page opens
+     * instead, so the button never does nothing.
+     */
+    private void openTvSettings(String action) {
+        Intent section = new Intent(action);
+        if (section.resolveActivity(getPackageManager()) == null) {
+            openSettings();
+            return;
+        }
+        launch(section, null);
     }
 
     private void open(Tile t) {

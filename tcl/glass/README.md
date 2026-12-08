@@ -213,7 +213,7 @@ The installer prints the same evidence at the end of a successful run.
 | OK | open the focused app or input |
 | D-pad | move focus; holding `<` or `>` glides the row under the focus; HOME refocuses the first tile |
 | Hold OK, or Menu | Move, Rename, Hide, App info |
-| Up from the top row | Options and Settings |
+| Up from the top row | Options, Settings, Wi-Fi and Bluetooth |
 | Back on the home screen | jump to the first tile |
 | Back on an input | back to the home screen |
 
@@ -223,6 +223,12 @@ including the key-repeat while `<` or `>` is held, retargets one continuous
 glide instead of jumping a card at a time. The focus edge, fill wash and soft
 glow fade in together, and unfocused tiles step back so the focused one is the
 only lit surface. `layout=grid` still works, with whole-row vertical scrolling.
+
+The top bar is four round buttons: Options, Settings, Wi-Fi and Bluetooth. They
+are white glyphs on the bar, and the one the remote is on gets a black disc with
+a hairline edge, so the mark itself never changes colour. Wi-Fi and Bluetooth
+open the TV's own screens and fall back to the settings page when a set has no
+standalone one. With Child lock on, the four are hidden.
 
 Options cycles with D-pad or OK. The settings file is:
 
@@ -244,6 +250,14 @@ does not carry a 4K bitmap. A file in the media folder replaces it. Either way
 the picture stays crisp and is drawn under three scrims (top, bottom and left
 edge) rather than a flat dim, so the clock and the pinned Inputs bar always have
 something dark to sit on while the middle keeps its colour.
+
+From 1 December to 10 January a Christmas garland hangs over the top edge: pine
+sprays, holly, berries and baubles with wrapped ribbons and lit bulbs that
+twinkle and sway. It is a decoration, not a control — it never takes the focus —
+and the page's top padding grows while it is up so the clock and the first row
+stay clear of it. Options › Christmas garland hides it early. The date decides
+on its own too: it is off from 11 January whatever the setting says, read from
+the TV's own clock on every tick, so nobody has to remember.
 
 The installer does not overwrite them. SF Pro is read from the media folder at
 runtime and is not bundled in the APK. A factory reset or a wiped media folder
