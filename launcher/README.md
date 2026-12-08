@@ -45,7 +45,7 @@ Undo: `./launcher/install.sh --undo` gives HOME back to Amazon's launcher.
 | Hold OK, or ☰ Menu | Move, Rename, Icon (with an icon pack chosen), Hide, App info |
 | With Child lock on: hold ☰ Menu for 3 s | Options |
 | Move mode | ◀ ▶ moves the tile, ▲ ▼ moves it a line in the grid, any other key drops it |
-| Up from the top row | Options, Settings, Wi-Fi and Bluetooth |
+| Up from the top row | Wi-Fi, Bluetooth, Options and Settings |
 | Back on the home screen | jump to the first tile |
 | On an input: Back | back to the home screen |
 | On an input: ☰ Menu | show the input's name again |
@@ -78,7 +78,7 @@ you open an app. On Fire OS 7 and 8 the Settings button opens Amazon's settings 
 | Image dim, wallpaper rotation | for image backgrounds |
 | Child lock | off, on: hides the four top-bar icons and turns off Hold OK and ☰ Menu on tiles, so the home screen only opens apps and inputs (see below) |
 | App tile style | original (default), Afterglow: uppercase names inside the tile, a brand-color fade into black, a grayscale installed app icon in the corner, and a thin focus border |
-| Top bar | four round buttons in the corner: Options, Settings, Wi-Fi and Bluetooth. White solid glyphs on the bar, and the one the remote is on gets a black disc with a hairline edge, so the same white mark reads as selected without changing shape. The circle is black rather than an accent colour, and the hairline is what keeps it visible against the bar and against a wallpaper. The remote's info key or a screen reader speaks its name |
+| Top bar | four round buttons in the corner, left to right: Wi-Fi, Bluetooth, Options (three dots) and Settings. White solid glyphs on the bar, and the one the remote is on gets a black disc with a hairline edge, so the same white mark reads as selected without changing shape. The circle is black rather than an accent colour, and the hairline is what keeps it visible against the bar and against a wallpaper. The remote's info key or a screen reader speaks its name |
 | Library banner | shown (default), hidden. It only appears once a library folder holds titles (see below) |
 | Icon pack | off, or an installed icon pack; reads "None installed" until one is ([Icon packs](#icon-packs)) |
 

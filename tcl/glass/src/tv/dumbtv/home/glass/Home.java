@@ -66,6 +66,13 @@ public final class Home extends Activity {
     /** The longest a cold start holds the UI thread for the app list and the first tiles. */
     private static final long FIRST_FRAME_MS = 350;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    /**
+     * Where the page starts from the top edge. The clock used to start at 48dp, which with the
+     * garland's clearance put it a third of the way down a 1080p screen and left the app row
+     * low with a band of empty wallpaper under it. Both the starting value and padTop() read
+     * this, so the two cannot drift apart.
+     */
+    private static final int PAGE_TOP_DP = 24;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -759,7 +766,7 @@ public final class Home extends Activity {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setClipChildren(false);
         column.setClipToPadding(false);
-        column.setPadding(0, dp(48), 0, dp(28));
+        column.setPadding(0, dp(PAGE_TOP_DP), 0, dp(28));
         scroll.addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
 
         LinearLayout head = new LinearLayout(this);
@@ -788,13 +795,16 @@ public final class Home extends Activity {
         under.leftMargin = dp(2);
         when.addView(meter, under);
         head.addView(when, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        head.addView(chip("Options", R.drawable.chip_options,
-                v -> startActivity(new Intent(this, Options.class))));
-        head.addView(chip("Settings", R.drawable.chip_settings, v -> openSettings()));
+        // Order, left to right: connections first, then the two menus. The two that reach the
+        // TV's own settings sit together, and Options reads as "more" next to the gear rather
+        // than as a second settings mark.
         head.addView(chip("Wi-Fi", R.drawable.chip_wifi,
                 v -> openTvSettings(Settings.ACTION_WIFI_SETTINGS)));
         head.addView(chip("Bluetooth", R.drawable.chip_bluetooth,
                 v -> openTvSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        head.addView(chip("Options", R.drawable.chip_options,
+                v -> startActivity(new Intent(this, Options.class))));
+        head.addView(chip("Settings", R.drawable.chip_settings, v -> openSettings()));
         column.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         apps = new Row(Catalog.APPS, "Ilovalar", column);
@@ -924,7 +934,7 @@ public final class Home extends Activity {
      */
     private void padTop() {
         if (column == null) return;
-        int top = dp(48) + (garlandShown() ? dp(Garland.CLEARANCE_DP) : 0);
+        int top = dp(PAGE_TOP_DP) + (garlandShown() ? dp(Garland.CLEARANCE_DP) : 0);
         if (column.getPaddingTop() != top) {
             column.setPadding(0, top, 0, column.getPaddingBottom());
         }

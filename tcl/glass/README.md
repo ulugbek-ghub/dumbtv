@@ -213,7 +213,7 @@ The installer prints the same evidence at the end of a successful run.
 | OK | open the focused app or input |
 | D-pad | move focus; holding `<` or `>` glides the row under the focus; HOME refocuses the first tile |
 | Hold OK, or Menu | Move, Rename, Hide, App info |
-| Up from the top row | Options, Settings, Wi-Fi and Bluetooth |
+| Up from the top row | Wi-Fi, Bluetooth, Options and Settings |
 | Back on the home screen | jump to the first tile |
 | Back on an input | back to the home screen |
 
@@ -224,11 +224,12 @@ glide instead of jumping a card at a time. The focus edge, fill wash and soft
 glow fade in together, and unfocused tiles step back so the focused one is the
 only lit surface. `layout=grid` still works, with whole-row vertical scrolling.
 
-The top bar is four round buttons: Options, Settings, Wi-Fi and Bluetooth. They
-are white glyphs on the bar, and the one the remote is on gets a black disc with
-a hairline edge, so the mark itself never changes colour. Wi-Fi and Bluetooth
-open the TV's own screens and fall back to the settings page when a set has no
-standalone one. With Child lock on, the four are hidden.
+The top bar is four round buttons, left to right: Wi-Fi, Bluetooth, Options and
+Settings. Options is three dots and Wi-Fi is three arcs over a dot, both drawn the
+way Apple draws them. They are white glyphs on the bar, and the one the remote is
+on gets a black disc with a hairline edge, so the mark itself never changes colour.
+Wi-Fi and Bluetooth open the TV's own screens and fall back to the settings page
+when a set has no standalone one. With Child lock on, the four are hidden.
 
 Options cycles with D-pad or OK. The settings file is:
 

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Wi-Fi: three thick arcs and a dot, filled solid with no container — the reference bar
-  this follows is plain black marks, so the set stays filled rather than outlined. The
-  arcs span 110 degrees, which is wide enough to read as Wi-Fi and not as a set of rings.
+  Wi-Fi, drawn the way Apple draws it: three concentric arcs of even thickness, flat where they
+  end, and a dot below them. Filled solid with no container, matching the plain marks this bar
+  follows. The earlier version of this file spread each arc over 110 degrees, which closed the
+  gaps between them and read as one solid fan rather than as a wifi mark.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -11,5 +12,5 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M1.99,10.16A12.1,12.1 0 0 1 21.81,10.16L19.03,12.11A8.7,8.7 0 0 0 4.77,12.11ZM6.08,13.03A7.1,7.1 0 0 1 17.72,13.03L15.09,14.86A3.9,3.9 0 0 0 8.71,14.86ZM8.6,17.3A3.3,2.6 0 1 0 15.2,17.3A3.3,2.6 0 1 0 8.6,17.3Z" />
+        android:pathData="M7.82,13.84 A5.46,5.46 0 0 1 16.18,13.84 L14.38,15.36 A3.1,3.1 0 0 0 9.63,15.36 Z M5.03,11.5 A9.1,9.1 0 0 1 18.97,11.5 L17.16,13.02 A6.74,6.74 0 0 0 6.84,13.02 Z M2.25,9.17 A12.73,12.73 0 0 1 21.75,9.17 L19.95,10.68 A10.38,10.38 0 0 0 4.05,10.68 Z M10.66,18.05 A1.34,1.34 0 1 1 13.34,18.05 A1.34,1.34 0 1 1 10.66,18.05 Z" />
 </vector>

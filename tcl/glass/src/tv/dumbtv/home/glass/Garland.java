@@ -33,9 +33,12 @@ final class Garland extends View {
     /**
      * How far the page is pushed down while it shows, so the clock and the chips sit clear of the
      * ornaments instead of behind them. The deepest a bauble reaches is the lowest point of the
-     * swag (38) + its drop (14) + cap, ball and padding (2 x 15 + 8) = 90.
+     * swag (38) + its drop (14) + cap, ball and padding (2 x 15 + 8) = 90, but 90 is the far
+     * corner of the widest bauble's box, not the ink: measured on a 1080p panel, the lowest
+     * painted pixel is at 87dp. Reserving 87 rather than the view's full 100 is what lets the
+     * page start higher without the clock touching a bauble.
      */
-    static final int CLEARANCE_DP = 94;
+    static final int CLEARANCE_DP = 87;
 
     /** One frame in three is skipped: a twinkle does not need 60 a second. */
     private static final long FRAME_MS = 33;

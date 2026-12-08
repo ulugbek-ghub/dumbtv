@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
+import android.view.View;
 import android.widget.TextView;
 
 final class Ui {
@@ -47,7 +48,7 @@ final class Ui {
      * picture. The glyph stays white in both states, which is what makes the disc read as the
      * selection rather than as a second style.
      */
-    static void discStyle(TextView v, Context c) {
+    static void discStyle(View v, Context c) {
         GradientDrawable rest = new GradientDrawable();
         rest.setShape(GradientDrawable.OVAL);
         rest.setColor(0x00000000);
@@ -61,6 +62,10 @@ final class Ui {
         bg.addState(new int[] {android.R.attr.state_focused}, focused);
         bg.addState(new int[0], rest);
         v.setBackground(bg);
+        // A freshly installed state list sits on its default state until the view's state
+        // changes next. A chip can already hold the focus by then — it is focusable from the
+        // moment it is built — and it would show no disc until the remote moved.
+        v.refreshDrawableState();
     }
 
     /**

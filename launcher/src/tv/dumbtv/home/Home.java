@@ -69,7 +69,7 @@ public final class Home extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService colorIo = Executors.newSingleThreadExecutor();
-    private final List<TextView> chips = new ArrayList<>();
+    private final List<ImageView> chips = new ArrayList<>();
     private Config cfg;
     private TvInputManager tv;
     private int applied = -1, appsGeneration;
@@ -633,7 +633,7 @@ public final class Home extends Activity {
                 // The library banner sits between the chips and the rows; Down from it
                 // goes where Down from the chips goes without it.
                 if (focused == hero && direction == View.FOCUS_UP) {
-                    for (TextView c : chips) if (c.getVisibility() == View.VISIBLE) return c;
+                    for (ImageView c : chips) if (c.getVisibility() == View.VISIBLE) return c;
                 }
                 // Left and right on the banner have nowhere to go. While nothing but a row is
                 // focusable (the chips are GONE under the child lock, and a row of tiles is the
@@ -706,9 +706,9 @@ public final class Home extends Activity {
                     int[] at = new int[2];
                     focused.getLocationOnScreen(at);
                     int x = at[0] + focused.getWidth() / 2;
-                    TextView best = null;
+                    ImageView best = null;
                     int bestGap = Integer.MAX_VALUE;
-                    for (TextView c : chips) {
+                    for (ImageView c : chips) {
                         c.getLocationOnScreen(at);
                         int gap = Math.abs(at[0] + c.getWidth() / 2 - x);
                         if (gap < bestGap) {
@@ -748,14 +748,17 @@ public final class Home extends Activity {
         under.leftMargin = dp(2);
         when.addView(meter, under);
         head.addView(when, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        head.addView(chip(getString(R.string.options), R.drawable.chip_options,
-                v -> startActivity(new Intent(this, Options.class))));
-        head.addView(chip(getString(R.string.settings), R.drawable.chip_settings,
-                v -> openSettings()));
+        // Order, left to right: connections first, then the two menus. The two that reach the
+        // TV's own settings sit together, and Options reads as "more" next to the gear rather
+        // than as a second settings mark.
         head.addView(chip(getString(R.string.wifi), R.drawable.chip_wifi,
                 v -> openTvSettings(Settings.ACTION_WIFI_SETTINGS)));
         head.addView(chip(getString(R.string.bluetooth), R.drawable.chip_bluetooth,
                 v -> openTvSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        head.addView(chip(getString(R.string.options), R.drawable.chip_options,
+                v -> startActivity(new Intent(this, Options.class))));
+        head.addView(chip(getString(R.string.settings), R.drawable.chip_settings,
+                v -> openSettings()));
         column.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
         // Home position › Bottom: the page fills the screen (setFillViewport), and this stretch
         // takes what the banner and the rows leave of it, so they sit on the bottom edge. When
@@ -851,17 +854,20 @@ public final class Home extends Activity {
      * always icon-only: the label lives in the content description, which is what a screen
      * reader announces and what the tooltip-style focus ring has no room to show.
      */
-    private TextView chip(String label, int icon, View.OnClickListener click) {
-        TextView v = Ui.text(this, 14, Ui.TEXT, Ui.MEDIUM);
-        v.setTag(icon);
+    private ImageView chip(String label, int icon, View.OnClickListener click) {
+        // An ImageView, not a TextView with a compound drawable. A text view with no text does
+        // not lay its compound drawable out on every device — on a TCL Google TV the button took
+        // the focus and stayed blank — and an icon with no label is an ImageView anyway.
+        ImageView v = new ImageView(this);
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setImageResource(icon);
+        v.setImageTintList(Ui.chipTint());
         v.setContentDescription(label);
-        v.setGravity(Gravity.CENTER);
         v.setFocusable(true);
         v.setClickable(true);
         // A round button: 24dp glyph in a 48dp circle. The disc hugs the mark with just
         // enough air that it never looks clipped, and 48dp is a comfortable target for a
         // remote's arrow keys.
-        v.setCompoundDrawablePadding(0);
         v.setPadding(dp(12), dp(12), dp(12), dp(12));
         v.setOnClickListener(click);
         v.setOnFocusChangeListener((view, has) -> {
@@ -902,16 +908,8 @@ public final class Home extends Activity {
     private void apply() {
         applied = cfg.version();
         int accent = cfg.accent();
-        for (TextView c : chips) {
+        for (ImageView c : chips) {
             Ui.discStyle(c, this);
-            // The glyph is the whole button: white in both states, so the black disc under
-            // the focused one is what says the remote is here.
-            int art = (int) c.getTag();
-            Drawable icon = getDrawable(art);
-            if (icon != null) {
-                icon.mutate().setTintList(Ui.chipTint());
-                c.setCompoundDrawablesRelative(icon, null, null, null);
-            }
             c.setVisibility(locked() ? View.GONE : View.VISIBLE);
         }
         meter.setVisibility("on".equals(cfg.get(Config.MEMORY)) ? View.VISIBLE : View.GONE);
@@ -1299,7 +1297,7 @@ public final class Home extends Activity {
         // focused, so the key was dead until the first directional press. Fall back to a chip
         // only when it can actually take the focus.
         if (first == null) {
-            for (TextView chip : chips) {
+            for (ImageView chip : chips) {
                 if (chip.getVisibility() == View.VISIBLE) {
                     first = chip;
                     break;
