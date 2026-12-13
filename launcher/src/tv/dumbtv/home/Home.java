@@ -6,6 +6,7 @@ import android.app.ActivityOptions;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -480,6 +481,27 @@ public final class Home extends Activity {
 
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
+        // The remote's TV button. It only reaches this screen: Android gives the key to the app
+        // in front, and taking it globally would need root.
+        if (code == KeyEvent.KEYCODE_TV) {
+            openLiveTv();
+            return true;
+        }
+        // Left and right across the four round buttons. The default focus search can leave the row
+        // after the first button, which makes Bluetooth, Options and Settings unreachable with the
+        // D-pad, so the row is stepped here instead.
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            int at = chips.indexOf(getCurrentFocus());
+            if (at >= 0) {
+                int step = code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1;
+                for (int to = at + step; to >= 0 && to < chips.size(); to += step) {
+                    if (chips.get(to).getVisibility() != View.VISIBLE) continue;
+                    chips.get(to).requestFocus();
+                    break;
+                }
+                return true;
+            }
+        }
         if (code == KeyEvent.KEYCODE_MENU && locked()) {
             // Repeats keep arriving while the button is held; the first one past the hold opens it.
             if (e.getRepeatCount() == 0) {
@@ -754,7 +776,7 @@ public final class Home extends Activity {
         head.addView(chip(getString(R.string.wifi), R.drawable.chip_wifi,
                 v -> openTvSettings(Settings.ACTION_WIFI_SETTINGS)));
         head.addView(chip(getString(R.string.bluetooth), R.drawable.chip_bluetooth,
-                v -> openTvSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+                v -> openBluetooth()));
         head.addView(chip(getString(R.string.options), R.drawable.chip_options,
                 v -> startActivity(new Intent(this, Options.class))));
         head.addView(chip(getString(R.string.settings), R.drawable.chip_settings,
@@ -1417,6 +1439,20 @@ public final class Home extends Activity {
     }
 
     /**
+     * TCL's own live TV screen, on the input it last used — the tuner, once channels are
+     * scanned. Its shell answers a dedicated action; the component covers a build that does
+     * not export it.
+     */
+    private void openLiveTv() {
+        Intent live = new Intent("tcl.sys.intent.action.TV");
+        if (live.resolveActivity(getPackageManager()) == null) {
+            live = new Intent().setComponent(
+                    new ComponentName("com.tcl.tv", "com.tcl.player.TVActivity"));
+        }
+        launch(live, null);
+    }
+
+    /**
      * Fire OS answers the generic settings action with a stub that reopens Amazon's home, which
      * Guard then replaces with ours. The TV settings entry point opens the real settings screen,
      * except on Fire OS 6, where that page draws off the top of the screen: see FireSettings.
@@ -1439,21 +1475,29 @@ public final class Home extends Activity {
      */
     private void openTvSettings(String action) {
         Intent section = new Intent(action);
-        // Try resolving the activity; on some Google TV / Android 14 builds the default
-        // resolution fails even though the activity exists, so attempt the launch directly
-        // and catch the exception below rather than bailing early.
-        if (section.resolveActivity(getPackageManager()) != null) {
-            launch(section, null);
+        if (section.resolveActivity(getPackageManager()) == null) {
+            openSettings();
             return;
         }
-        // Direct intent launch as fallback: some system UI components answer intents
-        // that resolveActivity cannot see (issue #178 on Google TV).
-        try {
-            launch(section, null);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            // Falls through to openSettings below
+        launch(section, null);
+    }
+
+    /**
+     * The TV's Bluetooth page. Google TV and TCL builds answer the accessories screen instead of
+     * the generic Bluetooth action — on this TCL set BLUETOOTH_SETTINGS has no handler at all, so
+     * the button used to fall through to the settings front page. The accessories screen is the
+     * one that lists the paired remote, the Bluetooth switch and Add accessory.
+     */
+    private void openBluetooth() {
+        for (String action : new String[] {
+                Settings.ACTION_BLUETOOTH_SETTINGS,
+                "com.android.tv.settings.ACCESSORIES_CONNECTED_DEVICES" }) {
+            Intent section = new Intent(action);
+            if (section.resolveActivity(getPackageManager()) != null) {
+                launch(section, null);
+                return;
+            }
         }
-        // Final fallback: open the full settings page.
         openSettings();
     }
 
@@ -1620,22 +1664,10 @@ public final class Home extends Activity {
         ViewGroup strip = (ViewGroup) moving.getParent();
         int from = strip.indexOfChild(moving), to = from + by;
         if (from < 0 || to < 0 || to >= strip.getChildCount()) return;
-
-        final View moved = moving;
-        final int targetTo = to;
-
-        // Animate the tile fading out while we reorder, then restore position
-        moved.animate().alpha(0f).setDuration(180).setListener(
-            new AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(Animator animation) {
-                    // Re-order the views in the strip: remove from old position, insert at new position
-                    strip.removeViewAt(from);
-                    strip.addView(moved, targetTo, moved.getLayoutParams());
-                    moved.setAlpha(1f);
-                    moving.requestFocus();
-                }
-            })
-            .start();
+        ViewGroup.LayoutParams lp = moving.getLayoutParams();
+        strip.removeViewAt(from);
+        strip.addView(moving, to, lp);
+        moving.requestFocus();
     }
 
     private void stopMoving() {

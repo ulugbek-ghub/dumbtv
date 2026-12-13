@@ -214,6 +214,8 @@ The installer prints the same evidence at the end of a successful run.
 | D-pad | move focus; holding `<` or `>` glides the row under the focus; HOME refocuses the first tile |
 | Hold OK, or Menu | Move, Rename, Hide, App info |
 | Up from the top row | Wi-Fi, Bluetooth, Options and Settings |
+| `<` `>` on the top bar | step across the four buttons |
+| TV on the remote | TCL's live TV screen, on the tuner once channels are scanned |
 | Back on the home screen | jump to the first tile |
 | Back on an input | back to the home screen |
 
@@ -228,8 +230,13 @@ The top bar is four round buttons, left to right: Wi-Fi, Bluetooth, Options and
 Settings. Options is three dots and Wi-Fi is three arcs over a dot, both drawn the
 way Apple draws them. They are white glyphs on the bar, and the one the remote is
 on gets a black disc with a hairline edge, so the mark itself never changes colour.
-Wi-Fi and Bluetooth open the TV's own screens and fall back to the settings page
-when a set has no standalone one. With Child lock on, the four are hidden.
+Wi-Fi opens the TV's network screen. Bluetooth opens the accessories screen
+(`com.android.tv.settings.ACCESSORIES_CONNECTED_DEVICES`), which is the page that
+carries the Bluetooth switch and the paired remote on sets whose shell has no
+handler for `android.settings.BLUETOOTH_SETTINGS` at all; both fall back to the
+settings page when a set has neither. The remote's TV button opens TCL's live TV
+screen on the input it last used, so with channels scanned it lands on the tuner
+rather than on HDMI. With Child lock on, the four are hidden.
 
 Options cycles with D-pad or OK. The settings file is:
 

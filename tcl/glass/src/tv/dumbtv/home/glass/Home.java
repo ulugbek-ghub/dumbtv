@@ -7,6 +7,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -556,6 +557,27 @@ public final class Home extends Activity {
 
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
+        // The remote's TV button. It only reaches this screen: Android gives the key to the app
+        // in front, and taking it globally would need root.
+        if (code == KeyEvent.KEYCODE_TV) {
+            openLiveTv();
+            return true;
+        }
+        // Left and right across the four round buttons. The default focus search leaves the row
+        // after the first button on this set — it answers Right from Wi-Fi with a tile from the
+        // app row, so Bluetooth, Options and Settings could not be reached with the D-pad.
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            int at = chips.indexOf(getCurrentFocus());
+            if (at >= 0) {
+                int step = code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1;
+                for (int to = at + step; to >= 0 && to < chips.size(); to += step) {
+                    if (chips.get(to).getVisibility() != View.VISIBLE) continue;
+                    chips.get(to).requestFocus();
+                    break;
+                }
+                return true;
+            }
+        }
         // Down from Options or Settings goes back to the tile the viewer left, not to whichever
         // tile happens to sit under the chip: focus search would pick by geometry, and a tile
         // in another column would steal the focus.
@@ -801,7 +823,7 @@ public final class Home extends Activity {
         head.addView(chip("Wi-Fi", R.drawable.chip_wifi,
                 v -> openTvSettings(Settings.ACTION_WIFI_SETTINGS)));
         head.addView(chip("Bluetooth", R.drawable.chip_bluetooth,
-                v -> openTvSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+                v -> openBluetooth()));
         head.addView(chip("Options", R.drawable.chip_options,
                 v -> startActivity(new Intent(this, Options.class))));
         head.addView(chip("Settings", R.drawable.chip_settings, v -> openSettings()));
@@ -1454,6 +1476,20 @@ public final class Home extends Activity {
     }
 
     /**
+     * TCL's own live TV screen, on the input it last used — the tuner, once channels are
+     * scanned. Its shell answers a dedicated action; the component covers a build that does
+     * not export it.
+     */
+    private void openLiveTv() {
+        Intent live = new Intent("tcl.sys.intent.action.TV");
+        if (live.resolveActivity(getPackageManager()) == null) {
+            live = new Intent().setComponent(
+                    new ComponentName("com.tcl.tv", "com.tcl.player.TVActivity"));
+        }
+        launch(live, null);
+    }
+
+    /**
      * Fire OS answers the generic settings action with a stub that reopens Amazon's home, which
      * Guard then replaces with ours. The TV settings entry point opens the real settings screen.
      */
@@ -1462,6 +1498,25 @@ public final class Home extends Activity {
                 .addCategory("android.intent.category.LEANBACK_SETTINGS");
         boolean found = tvSettings.resolveActivity(getPackageManager()) != null;
         launch(found ? tvSettings : new Intent(Settings.ACTION_SETTINGS), null);
+    }
+
+    /**
+     * The TV's Bluetooth page. Google TV and TCL builds answer the accessories screen instead of
+     * the generic Bluetooth action — on this TCL set BLUETOOTH_SETTINGS has no handler at all, so
+     * the button used to fall through to the settings front page. The accessories screen is the
+     * one that lists the paired remote, the Bluetooth switch and Add accessory.
+     */
+    private void openBluetooth() {
+        for (String action : new String[] {
+                Settings.ACTION_BLUETOOTH_SETTINGS,
+                "com.android.tv.settings.ACCESSORIES_CONNECTED_DEVICES" }) {
+            Intent section = new Intent(action);
+            if (section.resolveActivity(getPackageManager()) != null) {
+                launch(section, null);
+                return;
+            }
+        }
+        openSettings();
     }
 
     /**
