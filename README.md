@@ -189,6 +189,11 @@ installed from source with `./tcl/glass/install.sh`. It is the same home screen,
 signed with a different key and given its own accessibility label so the two
 launchers cannot be confused for one another.
 
+`tcl/state.sh` writes everything that has been set up on such a TV — the launcher's
+Options, the app row order, the wallpaper, the TCL settings and the packages already
+dealt with — to `tcl/state/` and to `/sdcard/dumbtv/` on the TV, so the next session
+reads it instead of starting over. See [tcl/README.md](tcl/README.md).
+
 ### Bluetooth speakers that disconnect by themselves
 
 On a G10 running Android 14, the firmware switches Bluetooth **off by itself**

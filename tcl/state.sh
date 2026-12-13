@@ -1,0 +1,364 @@
+#!/usr/bin/env bash
+# Saves this TV's own settings — the home screen's Options, the app row order, the 4K
+# wallpaper, the TCL picture settings, the live TV setup and the packages already dealt
+# with — to one folder that the next agent reads before touching anything.
+#
+# The folder is written twice, because an agent may start from either end:
+#   /sdcard/dumbtv/     on the TV, readable with adb, survives a reinstall of the app
+#   tcl/state/          in the repo, so a checkout carries the same answer
+#
+# STATE.md in that folder is the file to read first. It is written for a person or an
+# agent, names every setting that was changed on purpose, and says what not to undo.
+#
+# Safety model, following AGENTS.md:
+#   - capture never writes a setting, a package or a file on the TV except the folder above
+#   - no /system writes, no factory reset, no uninstall
+#   - --restore only puts back the launcher's own home.conf and wallpaper, and asks first
+#   - identifiers stay out: no serial, MAC, IP, Wi-Fi name or account email is written,
+#     so the repo copy can be committed.
+#
+# Written for bash 3.2 (macOS default): no mapfile, no empty-array expansion.
+#
+# Usage:
+#   ./tcl/state.sh                 # capture: read-only on the TV, writes the folder
+#   ./tcl/state.sh --check         # compare the TV with tcl/state/, change nothing
+#   ./tcl/state.sh --restore       # put tcl/state/home.conf and the wallpaper back
+#   ./tcl/state.sh --restore -y    # same, without the question
+#   ADB_SERIAL=192.0.2.10:5555 ./tcl/state.sh     (192.0.2.0/24 is the documentation range)
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ADB="${ADB:-adb}"
+MODE="capture"
+ASSUME_YES=0
+for arg in "$@"; do
+  case "$arg" in
+    --restore) MODE="restore" ;;
+    --check)   MODE="check" ;;
+    -y|--yes)  ASSUME_YES=1 ;;
+    ""|--capture|--save) ;;
+    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
+
+PKG=tv.dumbtv.home.glass          # the glass launcher installed on this TV
+TVPKG=com.tcl.tv                  # TCL's own live TV app
+LOCAL="$REPO/tcl/state"
+TV=/sdcard/dumbtv
+MEDIA="/sdcard/Android/media/$PKG"
+
+die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+# adbs <args...> — always one device, once the serial is known. Adb ends its output with
+# a blank line, so callers strip \r and the empty line.
+adbs() { "$ADB" -s "$ADB_SERIAL" "$@" 2>&1; }
+dev() { adbs shell "$@" | tr -d '\r'; }
+
+# --- 1. connection -----------------------------------------------------------
+command -v "$ADB" >/dev/null || die "adb not found in PATH"
+"$ADB" start-server >/dev/null 2>&1
+
+if [[ -z "${ADB_SERIAL:-}" ]]; then
+  ADB_SERIAL="$("$ADB" devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
+  [[ -n "$ADB_SERIAL" ]] || die "no authorized device:
+  adb connect <tv-ip>:5555
+If 'adb devices' shows 'unauthorized', a person presses Allow on the TV."
+fi
+
+MANUF="$(dev getprop ro.product.manufacturer)"
+if [[ "$MANUF" == *Amazon* ]]; then
+  die "this is Fire OS. dumbtv's own ./scripts/verify.sh and ./scripts/configure.sh
+hold that state; this file is for the TCL/Android TV sets."
+fi
+dev getprop ro.build.version.sdk >/dev/null || die "device $ADB_SERIAL is not responding"
+
+# The captured facts. No serial, IP or MAC is read at all.
+MODEL="$(dev getprop ro.product.model)"
+DEVICE="$(dev getprop ro.product.device)"
+SDK="$(dev getprop ro.build.version.sdk)"
+BUILD="$(dev getprop ro.build.id)"
+SCREEN_OVERRIDE="$(dev wm size | sed -n 's/^Override size: //p')"
+SCREEN_PHYSICAL="$(dev wm size | sed -n 's/^Physical size: //p')"
+DENSITY="$(dev wm density | sed -n 's/^Physical density: //p')"
+A11Y="$(dev settings get secure enabled_accessibility_services)"
+ver_of() { dev dumpsys package "$1" | sed -n 's/^ *versionName=//p' | head -1; }
+LAUNCHER_VER="$(ver_of "$PKG")"
+TV_VER="$(ver_of "$TVPKG")"
+DISABLED="$(dev pm list packages -d | sed 's/^package://' | sort -u)"
+INSTALLED="$(dev pm list packages | sed 's/^package://' | sort -u)"
+[[ -n "$INSTALLED" ]] || die "pm list packages returned nothing"
+TIVI_CHANNELS="$(dev content query --uri content://android.media.tv/channel 2>/dev/null | grep -c '^Row:')"
+TV_INPUT_ID="$(dev settings get secure tcl_sys_tv_input_current_device_id)"
+TV_INPUT_LAST="$(dev settings get secure tcl_sys_tv_input_last_device_id)"
+N_DISABLED="$(printf '%s\n' "$DISABLED" | grep -c .)"
+SCAN_STATE="$(dev getprop sys.scan.state)"
+TUNER="$(dev dumpsys tv_input | grep -o 'com.tcl.tvinput/.TunerInputService/HW[0-9]*' | head -1)"
+PENDING_MEDIA="$(dev ls "$MEDIA" | tr '\n' ' ')"
+
+# --- 2. check: is the TV still what tcl/state/ says it is? --------------------
+tv_conf() { adbs shell "cat $MEDIA/home.conf" | tr -d '\r'; }
+
+if [[ "$MODE" == "check" ]]; then
+  [[ -f "$LOCAL/home.conf" ]] || die "tcl/state/home.conf is missing; run ./tcl/state.sh first"
+  if diff -u "$LOCAL/home.conf" <(tv_conf) >/tmp/dumbtv-state-diff 2>&1; then
+    say "home.conf: the TV matches tcl/state/home.conf"
+  else
+    say "home.conf: the TV differs from tcl/state/home.conf"
+    sed -n '1,60p' /tmp/dumbtv-state-diff
+  fi
+  [[ -f "$LOCAL/STATE.md" ]] && say "STATE.md: captured $(sed -n 's/^Captured: //p' "$LOCAL/STATE.md" | head -1)"
+  say "launcher $LAUNCHER_VER, live TV $TV_VER, TV app last input $TV_INPUT_LAST, $N_DISABLED disabled packages"
+  exit 0
+fi
+
+# --- 3. restore --------------------------------------------------------------
+if [[ "$MODE" == "restore" ]]; then
+  [[ -f "$LOCAL/home.conf" ]] || die "tcl/state/home.conf is missing; nothing to restore"
+  say "This puts the launcher's own settings and wallpaper from tcl/state/ back on the TV:"
+  say "  $MEDIA/home.conf"
+  say "  $MEDIA/wallpaper.webp (and -original.png if captured)"
+  say "Nothing else is touched: no package, no TV setting, no /system write."
+  if [[ $ASSUME_YES != 1 ]]; then
+    printf 'Restore now? [y/N] '
+    read -r answer
+    case "$answer" in y|Y|yes|YES) ;; *) say "nothing done"; exit 0 ;; esac
+  fi
+  adbs push "$LOCAL/home.conf" "$MEDIA/home.conf" >/dev/null || die "could not push home.conf"
+  for f in wallpaper.webp wallpaper-original.png; do
+    [[ -f "$LOCAL/$f" ]] && { adbs push "$LOCAL/$f" "$MEDIA/$f" >/dev/null || die "could not push $f"; }
+  done
+  # The launcher merges the media copy in on the next start, then writes its own copy.
+  dev am force-stop "$PKG" >/dev/null 2>&1
+  dev am start -n "$PKG/.Home" >/dev/null 2>&1
+  say "restored; dumbtv home restarted"
+  exit 0
+fi
+
+# --- 4. capture --------------------------------------------------------------
+mkdir -p "$LOCAL"
+tv_conf > "$LOCAL/home.conf"
+[[ -s "$LOCAL/home.conf" ]] || die "could not read $MEDIA/home.conf — is dumbtv home installed?"
+
+# The 4K background, copied so a reinstall can put it back byte for byte.
+for f in wallpaper.webp wallpaper-original.png; do
+  if dev "[ -f $MEDIA/$f ] && echo yes" | grep -q yes; then
+    adbs pull "$MEDIA/$f" "$LOCAL/$f" >/dev/null 2>&1 || say "warning: could not pull $f"
+  fi
+done
+
+# The TCL settings, filtered. Only keys this household actually changed matter, and the
+# identifier-bearing ones are dropped so the repo copy can be committed: the rule in
+# AGENTS.md is that no serial, MAC, Wi-Fi name or account email is published.
+{
+  for ns in system secure global; do
+    dev settings list "$ns" | grep -E '^(tcl_|sys\.livetv|recent_play_channel_id)' \
+      | grep -viE 'mac|serial|ssid|device_name|bluetooth_name|android_id|certificate|uuid|imei|_ip$|_ip=' \
+      | sed "s/^/$ns /"
+  done
+} | sort -u > "$LOCAL/settings.txt"
+
+printf '%s\n' "$DISABLED" | sed '/^$/d' > "$LOCAL/packages-disabled.txt"
+
+# --- 5. STATE.md -------------------------------------------------------------
+# Values are captured above; the prose is the part that keeps the next agent from starting
+# over. Every claim here was checked on this set.
+APPS_ORDER="$(sed -n 's/^apps.order=//p' "$LOCAL/home.conf")"
+APPS_HIDE="$(sed -n 's/^apps.hide=//p' "$LOCAL/home.conf")"
+conf() { sed -n "s/^$1=//p" "$LOCAL/home.conf" | head -1; }
+FIRST_TILES="$(printf '%s' "$APPS_ORDER" | tr ',' '\n' | head -4 | paste -sd' ' -)"
+# The household's 4K source image is kept next to the state, so a re-encode can be redone.
+if dev "[ -f $TV/wallpaper-source-4k.jpg ] && echo yes" | grep -q yes; then
+  FOURK_NOTE="\`$TV/wallpaper-source-4k.jpg\` (the 5312x2819 original)"
+else
+  FOURK_NOTE="none saved; only the encoded files above exist"
+fi
+TV_ROW_NOTE="not on a home row"
+if [[ ",$APPS_ORDER," == *,com.tcl.tv,* ]]; then
+  TV_ROW_NOTE="in the app row, first"
+  [[ "$(printf '%s' "$APPS_ORDER" | cut -d, -f1)" == "$TVPKG" ]] || TV_ROW_NOTE="in the app row"
+fi
+
+{
+  cat <<EOF
+# dumbtv state — TCL TV
+
+Captured: $(date '+%Y-%m-%d %H:%M')
+Read this before changing anything. It records what is already done on this TV, so the
+work is not started again from zero. Regenerate it with \`./tcl/state.sh\`.
+
+This file is in two places, identical:
+  /sdcard/dumbtv/STATE.md          on the TV  (adb shell cat /sdcard/dumbtv/STATE.md)
+  tcl/state/STATE.md               in the repo
+
+## Device
+
+| | |
+|---|---|
+| Model | $MODEL ($DEVICE) |
+| Platform | Google TV / Android TV, SDK $SDK, build $BUILD |
+| Screen | physical ${SCREEN_PHYSICAL:-unknown}, overridden to ${SCREEN_OVERRIDE:-none} |
+| Density | ${DENSITY:-unknown} |
+| Home screen | \`$PKG\` $LAUNCHER_VER — HOME opens it |
+| Accessibility service | $A11Y (what replaces the stock home on arrival) |
+| TCL live TV app | \`$TVPKG\` $TV_VER |
+| Disabled packages | $N_DISABLED (see packages-disabled.txt) |
+
+HOME opens dumbtv home on this set: pressing HOME lands on
+\`tv.dumbtv.home.glass/.Home\` even though \`launcherx\` is still the bound HOME in the
+package manager. That is the Guard accessibility service doing the replacing, not a
+mistake to correct — \`tcl/glass/install.sh\` sets it up and \`--undo\` hands HOME back.
+
+The 1920x1080 override on a 4K panel is deliberate: it is what keeps the home screen and
+the app tiles at a readable size on this set. Do not clear it.
+
+## Home screen settings (\`home.conf\`)
+
+The launcher reads \`$MEDIA/home.conf\`. A file pushed there is merged in once, so the
+media copy is the one to edit; the app then writes its own copy into its data folder.
+The hand-maintained default in the repo is \`tcl/home-glass.conf\`; \`tcl/state/home.conf\`
+is the live copy, which is what the TV actually runs.
+
+| Setting | Value |
+|---|---|
+| tiles | $(conf tiles) |
+| layout | $(conf layout) |
+| order | $(conf order) |
+| labels | $(conf labels) |
+| inputs | $(conf inputs) |
+| background | $(conf background) |
+| dim | $(conf dim) |
+| rotate | $(conf rotate) |
+| lock | $(conf lock) |
+| accent | $(conf accent) |
+| garland | $(conf garland) |
+| weather | $(conf weather) |
+
+App row order, first four: $FIRST_TILES
+
+TCL's live TV app is $TV_ROW_NOTE. Hidden tiles: ${APPS_HIDE:-none}.
+
+## Wallpaper
+
+| | |
+|---|---|
+| File | \`$MEDIA/wallpaper.webp\` (what the TV shows now) |
+| Original | \`$MEDIA/wallpaper-original.png\` |
+| 4K source | ${FOURK_NOTE} |
+| Rotation | $(conf rotate) |
+| Dim | $(conf dim) |
+| Media folder | ${PENDING_MEDIA% } |
+
+The encoded files are copied into \`tcl/state/\` and into \`/sdcard/dumbtv/\`, so a
+reinstall of the launcher does not lose them. \`./tcl/state.sh --restore\` puts them back.
+The 4K source is kept on the TV only, so the repo stays small.
+
+## Live TV
+
+| | |
+|---|---|
+| Tuner input | \`${TUNER:-none listed}\` |
+| Input the TV app last used | last=$TV_INPUT_LAST, current=$TV_INPUT_ID (2 = the tuner; current reads 21 whenever the app is closed) |
+| Scan running now | $SCAN_STATE |
+| Android channel table | $TIVI_CHANNELS rows in \`content://android.media.tv/channel\` |
+
+The tuner works: \`ro.odm.tcl.demod_capability\` is DVB-T/C/T2, a scan of the UHF band on
+this aerial finished on 2026-12-13, and the household watches the result through the TCL
+app. With channels present the TV app opens DTV on the tuner; with none it falls back to
+the last HDMI pass-through, which looks like "the TV app opens HDMI 2" and is not a bug to
+chase inside the app.
+
+An empty \`content://android.media.tv/channel\` means nothing on this model: TCL keeps its
+channel list in its own database, so that table stays at zero while the app plays dozens
+of channels. Check the tuner by opening the TV app or running a scan, not by querying it.
+
+## Already fixed — do not revert
+
+These were done over several sessions and are in the installed build. Each was verified
+on the TV, not just built.
+
+- **TV button on the remote** (KEYCODE_TV, 170) opens TCL's live TV screen on the tuner.
+  Handled in \`tcl/glass/src/tv/dumbtv/home/glass/Home.java\` \`onKeyDown\` via
+  \`openLiveTv()\`: action \`tcl.sys.intent.action.TV\`, falling back to the component
+  \`com.tcl.tv/com.tcl.player.TVActivity\`. It cannot be global without root; it works
+  whenever dumbtv home has the focus. Same fix in \`launcher/src/tv/dumbtv/home/Home.java\`.
+- **Bluetooth button opens the accessories page**, not the settings front page.
+  \`android.settings.BLUETOOTH_SETTINGS\` has **no handler at all** on this set, so the
+  button used to fall through. \`openBluetooth()\` tries it, then
+  \`com.android.tv.settings.ACCESSORIES_CONNECTED_DEVICES\`
+  (\`com.tcl.settings.accessories.AccessoriesActivity\`), which is the page with the
+  Bluetooth switch, the paired remote and "Add accessory".
+- **Left/right steps across the four top-bar buttons.** The default focus search answered
+  Right from Wi-Fi with a tile from the app row, leaving Bluetooth, Options and Settings
+  unreachable with the D-pad.
+- **The four top-bar glyphs are the Apple-style set** — Wi-Fi as three arcs and a dot,
+  Options as three vertical dots, a six-tooth gear, the Bluetooth rune — drawn as filled
+  paths, not strokes, because this panel's GPU thins strokes. Replacing them with stock
+  Material paths is a regression, not a cleanup.
+- **Tile order is the household's own**, kept in \`home.conf\` under \`apps.order\`. Do not
+  leave it to the alphabetical default.
+- **TCL's live TV app is kept** and is meant to be in the app row; the household watches
+  DTV through it.
+
+## TV settings changed on purpose
+
+\`settings.txt\` holds every \`tcl_*\` and \`sys.livetv*\` key, filtered of identifiers. The
+ones that matter beyond taste:
+
+- \`tcl_app_livetv_audio_preferred_language=uzb\`, subtitle \`uzb\` — the household's
+  channels carry Uzbek audio.
+- \`tcl_app_settings_output_bluetooth_speaker\` and \`_bluetooth_audio_only\` true — without
+  both, this firmware drops a connected Bluetooth speaker every 30-70 minutes.
+- \`tcl_sys_tv_input_current_device_id\` and \`_last_device_id\` are **outputs** of the TV
+  app, not inputs: \`settings put\` is overwritten the moment the app starts. Do not try to
+  steer the tuner through them.
+
+## What not to do
+
+- Never write to \`/system\`, never \`adb root\`/\`remount\`, never factory-reset.
+- Never uninstall or disable a package the owner did not name. \`packages-disabled.txt\`
+  is the list already dealt with; do not add to it without asking.
+- Do not replace the launcher or reset a setting on the list above to "clean it up". The
+  list says what the household chose and what was already fixed.
+- The DNS filter and the debloat pass belong to the Fire OS house (\`./scripts/\`). This TV
+  is Android TV: there is no \`dnsfilter.android\` here and it does not need one.
+- Keep \`tcl/glass/release.keystore\`: without it the next update needs an uninstall first.
+
+## Where everything lives
+
+| | |
+|---|---|
+| This state | \`/sdcard/dumbtv/\` and \`tcl/state/\` |
+| Launcher source | \`tcl/glass/src/\` — build \`./tcl/glass/build.sh\`, install \`./tcl/glass/install.sh\` |
+| Launcher tests | \`tcl/glass/tests/\`; the project suite is \`python3 -m unittest discover -s tests\` |
+| Package pass | \`tcl/apply.sh\` (dry run by default, \`--apply\`, \`--restore\`) |
+| Phone pairing fix | \`tcl/link.sh\` — re-enables only the TCL/Google pairing packages |
+| Session history | \`tcl/REPORT.md\`, \`tcl/logs/\` (git-ignored) |
+| Config default | \`tcl/home-glass.conf\` — the hand-maintained copy; this folder's is the live one |
+
+Check that the TV still matches this file with \`./tcl/state.sh --check\`. If it prints a
+difference, something changed on the TV: read the diff before assuming the file is stale.
+
+## If the home screen is lost
+
+\`\`\`sh
+./tcl/glass/install.sh          # rebuild and reinstall from source
+./tcl/state.sh --restore        # put home.conf and the wallpaper back
+\`\`\`
+EOF
+} > "$LOCAL/STATE.md"
+
+# --- 6. copy to the TV -------------------------------------------------------
+# /sdcard/dumbtv is plain external storage: adb writes it, any agent reads it, and it
+# does not disappear when the launcher is uninstalled.
+dev "mkdir -p $TV" >/dev/null 2>&1
+for f in STATE.md home.conf settings.txt packages-disabled.txt; do
+  adbs push "$LOCAL/$f" "$TV/$f" >/dev/null || die "could not push $f to $TV"
+done
+for f in wallpaper.webp wallpaper-original.png; do
+  [[ -f "$LOCAL/$f" ]] && { adbs push "$LOCAL/$f" "$TV/$f" >/dev/null || say "warning: could not push $f"; }
+done
+
+say "captured to $TV and tcl/state/"
+say "  launcher $LAUNCHER_VER, live TV $TV_VER, TV app last input $TV_INPUT_LAST, $N_DISABLED disabled packages"
+say "  read it with: adb shell cat $TV/STATE.md"

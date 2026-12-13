@@ -202,6 +202,16 @@ path. Use the table below; do not disable more packages.
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) has the rest, sorted by
 symptom.
 
+## This repo's own TCL set
+
+The TV behind the `tcl/` work is a TCL G10 on Android TV (SDK 34), not Fire OS, so the
+scripts here refuse it and the work is done by hand from that folder. Its state — the home
+screen's Options, the app row order, the wallpaper, the TCL settings, the packages already
+dealt with and the fixes already made — is recorded in [tcl/state/STATE.md](tcl/state/STATE.md)
+and on the TV at `/sdcard/dumbtv/STATE.md`. **Read it before changing anything there**;
+most of what looks unbroken-but-odd is on the "already fixed" list. `./tcl/state.sh --check`
+says whether the TV still matches the file, and [tcl/README.md](tcl/README.md) has the rest.
+
 ## A TV the lists do not cover
 
 1. `./scripts/discover.sh` lists the packages and flags names that look like ads or
