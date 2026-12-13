@@ -1439,11 +1439,22 @@ public final class Home extends Activity {
      */
     private void openTvSettings(String action) {
         Intent section = new Intent(action);
-        if (section.resolveActivity(getPackageManager()) == null) {
-            openSettings();
+        // Try resolving the activity; on some Google TV / Android 14 builds the default
+        // resolution fails even though the activity exists, so attempt the launch directly
+        // and catch the exception below rather than bailing early.
+        if (section.resolveActivity(getPackageManager()) != null) {
+            launch(section, null);
             return;
         }
-        launch(section, null);
+        // Direct intent launch as fallback: some system UI components answer intents
+        // that resolveActivity cannot see (issue #178 on Google TV).
+        try {
+            launch(section, null);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            // Falls through to openSettings below
+        }
+        // Final fallback: open the full settings page.
+        openSettings();
     }
 
     private void settingsList() {
@@ -1609,10 +1620,22 @@ public final class Home extends Activity {
         ViewGroup strip = (ViewGroup) moving.getParent();
         int from = strip.indexOfChild(moving), to = from + by;
         if (from < 0 || to < 0 || to >= strip.getChildCount()) return;
-        ViewGroup.LayoutParams lp = moving.getLayoutParams();
-        strip.removeViewAt(from);
-        strip.addView(moving, to, lp);
-        moving.requestFocus();
+
+        final View moved = moving;
+        final int targetTo = to;
+
+        // Animate the tile fading out while we reorder, then restore position
+        moved.animate().alpha(0f).setDuration(180).setListener(
+            new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator animation) {
+                    // Re-order the views in the strip: remove from old position, insert at new position
+                    strip.removeViewAt(from);
+                    strip.addView(moved, targetTo, moved.getLayoutParams());
+                    moved.setAlpha(1f);
+                    moving.requestFocus();
+                }
+            })
+            .start();
     }
 
     private void stopMoving() {
