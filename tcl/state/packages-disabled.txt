@@ -28,4 +28,5 @@ com.tcl.t_solo
 com.tcl.ttvs
 com.tcl.ui_mediaCenter
 com.tcl.waterfall.overseas
+tv.dumbtv.home
 tv.samba.ssm.ui

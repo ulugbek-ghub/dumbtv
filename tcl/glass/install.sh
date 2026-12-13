@@ -21,6 +21,11 @@ GUARD=$PKG/$PKG.Guard
 # published launcher, so a TV with both installed names one service.
 GUARD_LABEL='dumbtv home button (glass)'
 OLD_GUARD=com.spocky.projengmenu/com.spocky.projengmenu.services.ProjectivyAccessibilityService
+# The published launcher (launcher/, package tv.dumbtv.home) carries a Guard of its own. When
+# both are installed, whichever installer ran last wins at HOME, and the plain one has no TV
+# tile and no TV button — it looks like dumbtv home has lost every fix. It is stripped here so
+# re-running this installer always puts the glass one back in front.
+PLAIN_GUARD=tv.dumbtv.home/.Guard
 ADB=${ADB:-adb}
 
 adb_() { "$ADB" ${ADB_SERIAL:+-s "$ADB_SERIAL"} "$@"; }
@@ -65,7 +70,7 @@ set_guard() {
   local cur
   orig=$(sh_ settings get secure enabled_accessibility_services | tr -d '\r')
   [[ $orig == null ]] && orig=
-  cur=$(printf '%s' "$orig" | tr ':' '\n' | { grep -vxF -e "$GUARD" -e "$PKG/.Guard" -e "$OLD_GUARD" -e '' || true; } | paste -sd: -)
+  cur=$(printf '%s' "$orig" | tr ':' '\n' | { grep -vxF -e "$GUARD" -e "$PKG/.Guard" -e "$OLD_GUARD" -e "$PLAIN_GUARD" -e '' || true; } | paste -sd: -)
   if [[ -n ${1:-} ]]; then cur=${cur:+$cur:}$1; fi
   # Clearing first makes the accessibility manager rebind a service whose process died. The
   # other services live only in $orig meanwhile: if this is cut short, the trap puts them back.
@@ -118,10 +123,30 @@ flush_appops() {
   esac
 }
 
+# HOME is held by enabled_accessibility_services, and `am force-stop $PKG` (or a force stop
+# from Settings) clears that setting to null on this firmware. The Guard is then gone and the
+# TV falls back to Google's launcher for good, because the app that would put it back is
+# stopped. BootReceiver re-writes the setting on boot, on an update and when the home screen
+# starts; the write needs WRITE_SECURE_SETTINGS, which is a development permission `pm grant`
+# can give a sideloaded app. A TV or build that refuses it loses nothing: the installer still
+# sets the Guard, and this line says what to do after a force stop.
+grant_write_secure() {
+  local perm=android.permission.WRITE_SECURE_SETTINGS got
+  sh_ pm grant "$PKG" "$perm" >/dev/null 2>&1 || true
+  got=$(sh_ dumpsys package "$PKG" | tr -d '\r' | grep -c "$perm: granted=true" || true)
+  if [[ ${got:-0} -gt 0 ]]; then
+    printf 'permission: %s granted (HOME repairs itself after a force stop)\n' WRITE_SECURE_SETTINGS
+  else
+    echo "note: WRITE_SECURE_SETTINGS not granted; if HOME ever goes back to the stock launcher,"
+    echo "      run this installer again — it re-arms it."
+  fi
+}
+
 if [[ $mode == undo ]]; then
   # force-stop also keeps the Fire OS 6 Keeper from restarting at the next boot.
   sh_ am force-stop $PKG >/dev/null 2>&1 || true
   sh_ appops set $PKG GET_USAGE_STATS default >/dev/null 2>&1 || true
+  sh_ pm revoke $PKG android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true
   if [[ $tcl == 1 ]]; then
     sh_ appops set $PKG AUTO_START default >/dev/null 2>&1 || true
     sh_ appops set $PKG SYSTEM_ALERT_WINDOW default >/dev/null 2>&1 || true
@@ -199,6 +224,18 @@ if [[ $dev_sdk -lt 28 ]]; then
 fi
 
 sh_ cmd package set-home-activity $PKG/.Home >/dev/null 2>&1 || true
+grant_write_secure
+
+# The published launcher (launcher/, package tv.dumbtv.home) is a different home screen with
+# no TV tile and no TV button. Installed next to this one it can take HOME over, and then
+# "the fixes are gone". It stays installed as a rollback but is switched off, so it cannot.
+if [[ $PKG != tv.dumbtv.home ]] && installed tv.dumbtv.home; then
+  # enabled=0 is the default (on); 2, 3 and 4 are the disabled states.
+  dupstate=$(sh_ dumpsys package tv.dumbtv.home | tr -d '\r' | sed -n 's/.*User 0:.*enabled=\([0-9]*\).*/\1/p' | head -1)
+  if [[ ${dupstate:-0} == 0 ]] && sh_ pm disable-user --user 0 tv.dumbtv.home >/dev/null 2>&1; then
+    echo "duplicate: tv.dumbtv.home switched off (it would take HOME; undo with: adb shell pm enable --user 0 tv.dumbtv.home)"
+  fi
+fi
 
 if [[ $tcl == 1 ]]; then
   # A freshly installed package is stopped; Android will not bind a stopped app's

@@ -25,6 +25,16 @@
          `adb shell appops set tv.dumbtv.home.glass SYSTEM_ALERT_WINDOW allow`. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Re-arms the HOME takeover after the setting is wiped. `am force-stop` of this package
+         clears enabled_accessibility_services to null on this firmware, and the Guard is the
+         only thing that puts dumbtv home in front of Google's launcher: once it is erased,
+         HOME goes to the stock launcher and never comes back by itself. BootReceiver writes
+         it back on boot and after an update. It is a development permission, granted by
+         `adb shell pm grant tv.dumbtv.home.glass android.permission.WRITE_SECURE_SETTINGS`;
+         install.sh does it on every run. Without the grant the receiver still starts the
+         keeper, it just cannot repair, and nothing else depends on it. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
     <application
         android:label="@string/app_name"
         android:icon="@drawable/icon"

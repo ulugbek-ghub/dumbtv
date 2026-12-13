@@ -1,6 +1,6 @@
 # dumbtv state — TCL TV
 
-Captured: 2026-12-13 22:55
+Captured: 2026-12-13 23:23
 Read this before changing anything. It records what is already done on this TV, so the
 work is not started again from zero. Regenerate it with `./tcl/state.sh`.
 
@@ -16,10 +16,13 @@ This file is in two places, identical:
 | Platform | Google TV / Android TV, SDK 34, build UTT2.250416.001 |
 | Screen | physical 3840x2160, overridden to 1920x1080 |
 | Density | 320 |
-| Home screen | `tv.dumbtv.home.glass` 1.5.9 — HOME opens it |
-| Accessibility service | tv.dumbtv.home/.Guard (what replaces the stock home on arrival) |
+| Home screen | `tv.dumbtv.home.glass` 1.6.0 — HOME opens it |
+| Accessibility service | tv.dumbtv.home.glass/tv.dumbtv.home.glass.Guard (what replaces the stock home on arrival) |
 | TCL live TV app | `com.tcl.tv` 3.19.00_30d302d_260610 |
-| Disabled packages | 31 (see packages-disabled.txt) |
+| Disabled packages | 32 (see packages-disabled.txt) |
+
+That count includes `tv.dumbtv.home`, the duplicate launcher switched off by
+`tcl/glass/install.sh` so it cannot take HOME. It is not part of the package pass.
 
 HOME opens dumbtv home on this set: pressing HOME lands on
 `tv.dumbtv.home.glass/.Home` even though `launcherx` is still the bound HOME in the
@@ -75,7 +78,7 @@ The 4K source is kept on the TV only, so the repo stays small.
 | | |
 |---|---|
 | Tuner input | `com.tcl.tvinput/.TunerInputService/HW2` |
-| Input the TV app last used | last=2, current=21 (2 = the tuner; current reads 21 whenever the app is closed) |
+| Input the TV app last used | last=2, current=2 (2 = the tuner; current reads 21 whenever the app is closed) |
 | Scan running now | off |
 | Android channel table | 0 rows in `content://android.media.tv/channel` |
 
@@ -116,6 +119,15 @@ on the TV, not just built.
   leave it to the alphabetical default.
 - **TCL's live TV app is kept** and is meant to be in the app row; the household watches
   DTV through it.
+- **HOME repairs itself (glass 1.6.0 and later).** The HOME takeover lives in
+  `enabled_accessibility_services`; a force stop of this package wipes it and HOME falls
+  back to Google's launcher for ever. `BootReceiver.rearm()` writes it back on boot, on an
+  update and on every start or resume of the home screen, using the development permission
+  `WRITE_SECURE_SETTINGS` that `tcl/glass/install.sh` grants. The app's `home.conf` copy is
+  written by `state.sh --restore` too, because the media copy alone is merged only once.
+- **The duplicate launcher cannot win.** `tv.dumbtv.home` (the published build, no TV tile,
+  no TV button) is switched off by every install, and its `Guard` is stripped from the
+  accessibility list. Do not re-enable it while the glass build is the home screen.
 
 ## TV settings changed on purpose
 
@@ -140,6 +152,8 @@ ones that matter beyond taste:
 - The DNS filter and the debloat pass belong to the Fire OS house (`./scripts/`). This TV
   is Android TV: there is no `dnsfilter.android` here and it does not need one.
 - Keep `tcl/glass/release.keystore`: without it the next update needs an uninstall first.
+- Never `am force-stop tv.dumbtv.home.glass`. It wipes the accessibility setting that holds HOME. If it
+  happens, open the app once (the build repairs it) or run `./tcl/glass/install.sh`.
 
 ## Where everything lives
 
@@ -158,7 +172,24 @@ difference, something changed on the TV: read the diff before assuming the file 
 
 ## If the home screen is lost
 
+HOME opens dumbtv home because the Guard accessibility service is listed in
+`enabled_accessibility_services`. **Force-stopping `tv.dumbtv.home.glass` clears that setting to null**
+(`am force-stop`, or "Force stop" in Settings), and the TV then falls back to Google's
+launcher for good — the app that would fix it is the one that was stopped. This is how
+"dumbtv home lost every fix" happened twice; it was not the installer.
+
+Since glass 1.6.0 the app repairs that itself: `BootReceiver` writes the setting back on
+boot and after an update, and `Home` does the same whenever it starts or resumes. So the
+cheap recovery is to **open the dumbtv home app once** — from Google's app row, or with
+`adb shell am start -n tv.dumbtv.home.glass/.Home`. The Guard binds a few seconds later and HOME works
+again. The installer and `./tcl/state.sh` also re-arm it.
+
+If HOME still goes to Google's launcher after that:
+
 ```sh
-./tcl/glass/install.sh          # rebuild and reinstall from source
+./tcl/glass/install.sh          # rebuild, reinstall, re-arm the Guard, switch off duplicates
 ./tcl/state.sh --restore        # put home.conf and the wallpaper back
 ```
+
+Check it with `./tcl/state.sh --check`, which names the bound service and warns when the
+duplicate `tv.dumbtv.home` is enabled.

@@ -397,6 +397,9 @@ public final class Home extends Activity {
         f.addDataScheme("package");
         registerReceiver(packages, f);
         Keeper.start(this);
+        // Cheap and idempotent: if a force stop wiped the accessibility setting, starting the
+        // app by hand is enough to give HOME back. See BootReceiver.rearm.
+        BootReceiver.rearm(this);
         if (tv != null) tv.registerCallback(inputWatch, ui);
         firstApps(catalog, times);
         // Initial weather fetch; reschedules itself every 30 min
@@ -450,6 +453,10 @@ public final class Home extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        // Not only in onCreate: an app that is alive but was force stopped before this build
+        // kept the setting wiped until the next cold start. This is one setting read, and it
+        // does nothing unless the Guard is actually missing. See BootReceiver.rearm.
+        BootReceiver.rearm(this);
         Guard.arrived(this);
         cfg.refresh();
         cfg.visited();

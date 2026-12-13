@@ -109,6 +109,25 @@ if [[ "$MODE" == "check" ]]; then
   fi
   [[ -f "$LOCAL/STATE.md" ]] && say "STATE.md: captured $(sed -n 's/^Captured: //p' "$LOCAL/STATE.md" | head -1)"
   say "launcher $LAUNCHER_VER, live TV $TV_VER, TV app last input $TV_INPUT_LAST, $N_DISABLED disabled packages"
+
+  # The two ways HOME has been lost on this set, both seen for real. The setting is what the
+  # TV actually binds, so it is checked, not the file.
+  want="$PKG/$PKG.Guard"
+  cur="$(dev settings get secure enabled_accessibility_services)"
+  case ":$cur:" in
+    *":$want:"*) say "HOME guard: $want is the bound service" ;;
+    *"tv.dumbtv.home/.Guard"*)
+      say "WARNING: HOME is taken over by the PLAIN launcher (tv.dumbtv.home/.Guard), not the"
+      say "         glass one. That home has no TV tile and no TV button. Fix with"
+      say "         ./tcl/glass/install.sh, which strips it and switches the duplicate off." ;;
+    *) say "WARNING: HOME guard is not set ($cur); HOME falls through to the stock launcher."
+       say "         Fix with ./tcl/glass/install.sh." ;;
+  esac
+  dup="$(dev dumpsys package tv.dumbtv.home | sed -n 's/.*User 0:.*enabled=\([0-9]*\).*/\1/p' | head -1)"
+  if [[ ${dup:-} == 0 ]]; then
+    say "WARNING: the duplicate launcher tv.dumbtv.home is enabled; it can take HOME over."
+    say "         Undo-safe fix: adb shell pm disable-user --user 0 tv.dumbtv.home"
+  fi
   exit 0
 fi
 
@@ -125,12 +144,31 @@ if [[ "$MODE" == "restore" ]]; then
     case "$answer" in y|Y|yes|YES) ;; *) say "nothing done"; exit 0 ;; esac
   fi
   adbs push "$LOCAL/home.conf" "$MEDIA/home.conf" >/dev/null || die "could not push home.conf"
+  # The app reads its own copy in its data folder first, and only merges the media copy when
+  # that one is new (it remembers what it merged in home.conf.applied). A restore that pushed
+  # only the media file therefore changed nothing once the two matched: write the app's copy
+  # too, and drop the marker so the merge runs and agrees.
+  dev "mkdir -p /sdcard/Android/data/$PKG/files" >/dev/null 2>&1
+  adbs push "$LOCAL/home.conf" "/sdcard/Android/data/$PKG/files/home.conf" >/dev/null 2>&1 \
+    || say "warning: could not write the app's own copy of home.conf"
+  dev "rm -f /sdcard/Android/data/$PKG/files/home.conf.applied" >/dev/null 2>&1
   for f in wallpaper.webp wallpaper-original.png; do
     [[ -f "$LOCAL/$f" ]] && { adbs push "$LOCAL/$f" "$MEDIA/$f" >/dev/null || die "could not push $f"; }
   done
-  # The launcher merges the media copy in on the next start, then writes its own copy.
+  # The launcher merges the media copy in on the next start, then writes its own copy. The
+  # force-stop is what makes it re-read the file, and it also clears the accessibility
+  # setting on this firmware, so the Guard is written back straight after.
   dev am force-stop "$PKG" >/dev/null 2>&1
   dev am start -n "$PKG/.Home" >/dev/null 2>&1
+  guard="$PKG/$PKG.Guard"
+  case ":$(dev settings get secure enabled_accessibility_services):" in
+    *":$guard:"*) ;;
+    *)
+      dev settings put secure enabled_accessibility_services "$guard" >/dev/null 2>&1
+      dev settings put secure accessibility_enabled 1 >/dev/null 2>&1
+      say "HOME guard re-armed"
+      ;;
+  esac
   say "restored; dumbtv home restarted"
   exit 0
 fi
@@ -203,6 +241,9 @@ This file is in two places, identical:
 | Accessibility service | $A11Y (what replaces the stock home on arrival) |
 | TCL live TV app | \`$TVPKG\` $TV_VER |
 | Disabled packages | $N_DISABLED (see packages-disabled.txt) |
+
+That count includes \`tv.dumbtv.home\`, the duplicate launcher switched off by
+\`tcl/glass/install.sh\` so it cannot take HOME. It is not part of the package pass.
 
 HOME opens dumbtv home on this set: pressing HOME lands on
 \`tv.dumbtv.home.glass/.Home\` even though \`launcherx\` is still the bound HOME in the
@@ -299,6 +340,15 @@ on the TV, not just built.
   leave it to the alphabetical default.
 - **TCL's live TV app is kept** and is meant to be in the app row; the household watches
   DTV through it.
+- **HOME repairs itself (glass 1.6.0 and later).** The HOME takeover lives in
+  \`enabled_accessibility_services\`; a force stop of this package wipes it and HOME falls
+  back to Google's launcher for ever. \`BootReceiver.rearm()\` writes it back on boot, on an
+  update and on every start or resume of the home screen, using the development permission
+  \`WRITE_SECURE_SETTINGS\` that \`tcl/glass/install.sh\` grants. The app's \`home.conf\` copy is
+  written by \`state.sh --restore\` too, because the media copy alone is merged only once.
+- **The duplicate launcher cannot win.** \`tv.dumbtv.home\` (the published build, no TV tile,
+  no TV button) is switched off by every install, and its \`Guard\` is stripped from the
+  accessibility list. Do not re-enable it while the glass build is the home screen.
 
 ## TV settings changed on purpose
 
@@ -323,6 +373,8 @@ ones that matter beyond taste:
 - The DNS filter and the debloat pass belong to the Fire OS house (\`./scripts/\`). This TV
   is Android TV: there is no \`dnsfilter.android\` here and it does not need one.
 - Keep \`tcl/glass/release.keystore\`: without it the next update needs an uninstall first.
+- Never \`am force-stop $PKG\`. It wipes the accessibility setting that holds HOME. If it
+  happens, open the app once (the build repairs it) or run \`./tcl/glass/install.sh\`.
 
 ## Where everything lives
 
@@ -341,10 +393,27 @@ difference, something changed on the TV: read the diff before assuming the file 
 
 ## If the home screen is lost
 
+HOME opens dumbtv home because the Guard accessibility service is listed in
+\`enabled_accessibility_services\`. **Force-stopping \`$PKG\` clears that setting to null**
+(\`am force-stop\`, or "Force stop" in Settings), and the TV then falls back to Google's
+launcher for good — the app that would fix it is the one that was stopped. This is how
+"dumbtv home lost every fix" happened twice; it was not the installer.
+
+Since glass 1.6.0 the app repairs that itself: \`BootReceiver\` writes the setting back on
+boot and after an update, and \`Home\` does the same whenever it starts or resumes. So the
+cheap recovery is to **open the dumbtv home app once** — from Google's app row, or with
+\`adb shell am start -n $PKG/.Home\`. The Guard binds a few seconds later and HOME works
+again. The installer and \`./tcl/state.sh\` also re-arm it.
+
+If HOME still goes to Google's launcher after that:
+
 \`\`\`sh
-./tcl/glass/install.sh          # rebuild and reinstall from source
+./tcl/glass/install.sh          # rebuild, reinstall, re-arm the Guard, switch off duplicates
 ./tcl/state.sh --restore        # put home.conf and the wallpaper back
 \`\`\`
+
+Check it with \`./tcl/state.sh --check\`, which names the bound service and warns when the
+duplicate \`tv.dumbtv.home\` is enabled.
 EOF
 } > "$LOCAL/STATE.md"
 

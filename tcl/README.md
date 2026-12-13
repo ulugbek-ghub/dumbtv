@@ -52,5 +52,9 @@ that came out of this TV:
 
 - Keep `glass/release.keystore`. It signs the installed launcher; without it the next
   update needs an uninstall first, which loses the app's settings.
+- Never `am force-stop tv.dumbtv.home.glass`. The HOME takeover is the Guard service, and a
+  force stop clears `enabled_accessibility_services` to null, which hands HOME back to
+  Google's launcher for good. Since glass 1.6.0 the app writes it back when it starts or
+  resumes, so the fix is to open the app once — but do not stop it on purpose.
 - `tcl_sys_tv_input_current_device_id` and `_last_device_id` are outputs of TCL's TV app,
   not inputs. `settings put` is overwritten the moment the app starts.
