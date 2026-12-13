@@ -9,7 +9,7 @@ run commands on it, without root and without opening the case?
 | **Fire OS 6** (2017–2018 devices) | yes, some are protected | yes, `Keeper` + usage stats | yes | tested on a Stick 4K (AFTMM); own lists in `data/fireos6/` |
 | **Fire OS 7** (Android 9) | yes, some are protected | yes, accessibility `Guard` | yes | **tested end to end, what this repo was built on** |
 | **Fire OS 8** (Android 11) | yes, protected list differs | yes, accessibility `Guard` (launcher 1.2 and later) | yes, with one step in the app | tested end to end on a Fire TV Edition television (AFTOLCBC82), plus four stick reports |
-| **Android TV / Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn…) | yes, by hand with `pm disable-user` | yes, by hand: disable the stock launcher | yes, Private DNS or a local-VPN app | nine devices done by hand in the catalog; the scripts are Fire OS only |
+| **Android TV / Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn…) | yes: `./scripts/androidtv.sh` disables the listed ones on your TV and `--restore` undoes it | yes, dumbtv home (installed from `tcl/glass/`) | yes, Private DNS or a local-VPN app | nine devices done by hand in the catalog; the package pass is now a script, verified on a TCL G10 |
 | **Samsung Tizen** | store apps only | no | no | a wall without root |
 | **LG webOS** | no | no | no | dev mode installs apps, nothing else |
 | **Roku TV** (TCL/Hisense/Sharp) | no | no | no | control API only |
@@ -40,7 +40,31 @@ Device & Software instead of My Fire TV.
 
 ## Android TV and Google TV
 
-Same shell, same `pm disable-user`, different targets.
+Same shell, same `pm disable-user`, different targets. `scripts/androidtv.sh` is the
+pass for these sets:
+
+```sh
+./scripts/androidtv.sh --dry-run    # what it would disable on this TV; changes nothing
+./scripts/androidtv.sh              # shows the plan, then asks
+./scripts/androidtv.sh --restore    # re-enable everything it disabled
+```
+
+It is built to be wrong-safe on a platform with no single vendor. It only disables a
+package that is **both** in `data/androidtv/packages.txt` and on your TV, so a name
+from another brand is reported `absent` and nothing happens. `never-disable.txt` wins,
+and so does `never-disable-<brand>.txt` (there is one for TCL). It never uninstalls and
+never writes to `/system`. Anything the vendor refuses shows as `PROTECTED`, which is
+expected. Every change is recorded in `report/androidtv-disabled.txt` (git-ignored) so
+`--restore` undoes exactly that, and a package the TV needs that an older run disabled
+is switched back on before anything else happens.
+
+Re-run `--dry-run` after a firmware update: names change, and a package that was
+absent on your model last year may exist now.
+
+A list of your own: `./scripts/discover.sh` is read-only, lists the installed
+packages and flags the ones whose names look like ads or analytics. Check each one by
+disabling it, rebooting, and confirming the home screen, inputs, remote and apps still
+work before you add it to `data/androidtv/packages.txt`.
 
 - **Developer options is hidden until you unlock it.** Open About
   (Settings › Device Preferences › About on Android TV, Settings › System ›
@@ -52,13 +76,20 @@ Same shell, same `pm disable-user`, different targets.
   keep the Amazon one only if Amazon apps are installed.
 - **`cmd package set-home-activity` is not enough.** It prints `Success` and is
   then ignored, because HOME is resolved by intent-filter priority and the stock
-  launcher ships `android:priority=2` against a sideloaded launcher's `0`. The
-  working sequence is: install the new launcher first, then
-  `pm disable-user` the stock one (`com.google.android.tvlauncher` on older
-  builds, `com.google.android.apps.tv.launcherx` on newer ones).
-  `launcher/install.sh` is not the tool here: its Guard watches for Amazon's
-  launcher. Check the release APK against `launcher/version.env`, `adb install`
-  it, then disable the stock launcher.
+  launcher ships `android:priority=2` against a sideloaded launcher's `0`.
+  The tool that does work is `./tcl/glass/install.sh`: it builds dumbtv home
+  (`tv.dumbtv.home.glass`) from source, binds it to HOME, and takes the HOME key over
+  with an accessibility Guard that replaces Google's launcher when it arrives — the
+  same mechanism on Fire OS, no root, and it leaves the stock launcher installed as
+  the fallback. Verified on a TCL G10 (Android 14); it uses plain Android APIs and
+  skips the TCL-only app-ops on other brands, but no other brand has been tested.
+  Check the version in `tcl/glass/version.env`, then `./tcl/glass/install.sh --undo`
+  hands HOME back.
+  Disabling the stock launcher instead (`com.google.android.tvlauncher` on older
+  builds, `com.google.android.apps.tv.launcherx` on newer ones) also works and is what
+  the nine catalog devices did by hand — but with nothing to fall back to when the
+  Guard is unbound, HOME goes nowhere. If you do it, read the `setupwraith` trap below
+  first.
 - **Play Protect holds `adb install`.** The TV asks whether to install an app
   "built for an older version of Android" and the command waits until someone
   answers on the remote. Press Install anyway. dumbtv home targets sdk 28 on
@@ -91,16 +122,13 @@ Same shell, same `pm disable-user`, different targets.
   cleaned by hand may have these off. On a TCL set, `./tcl/link.sh --apply`
   re-enables them without a reboot or an app switch.
 
-`data/androidtv/packages.txt` has the first entries verified on real hardware (an
-onn 4K Pro and a Philips 24NA), and `catalog/devices/androidtv-*.yaml` records
-nine devices. No script applies them yet: `debloat.sh` refuses anything that is
-not Fire OS, because a wrong list can remove the input switcher or the settings
-app. Build a list for your TV with `./scripts/discover.sh` and check each entry by
-hand.
+`data/androidtv/packages.txt` holds the entries verified on real hardware (an onn 4K
+Pro and a Philips 24NA), `data/androidtv/never-disable-tcl.txt` the TCL packages that
+must stay on, and `catalog/devices/androidtv-*.yaml` records nine devices. A package
+that is not in the list is never touched, so a set with none of them is a no-op.
 
 For Android TV and Google TV, [Gathin23/cleanyourtv](https://github.com/Gathin23/cleanyourtv)
-is the project to use: tested lists for 200+ models and its own launcher. Also
-see
+has tested lists for 200+ models and its own launcher. Also see
 [seun-novodev/android-tv-debloat-toolkit](https://github.com/seun-novodev/android-tv-debloat-toolkit).
 
 ## Samsung Tizen

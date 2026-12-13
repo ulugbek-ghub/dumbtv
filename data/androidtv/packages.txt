@@ -2,6 +2,11 @@
 # `pm disable-user`d, not uninstalled: they live in /system on every build seen
 # so far, so uninstalling is not on offer and disabling is fully reversible.
 #
+# ./scripts/androidtv.sh applies this list, and only the entries that are on the TV
+# in front of it: a name that exists on an onn box and not on a Philips is reported
+# "absent" and nothing happens. ./scripts/androidtv.sh --restore undoes exactly what
+# it disabled.
+#
 # Verified on real hardware. Do not copy a list from another TV, and do not
 # uncomment a line you have not watched survive a reboot on your own device.
 # Build candidates with ./scripts/discover.sh — but note its name heuristic

@@ -1,0 +1,43 @@
+# TCL Google TV: packages never-disable.txt does not cover, learned on a G10 (2026-10).
+#
+# A brand list is read in addition to never-disable.txt, for a TV whose own packages are
+# needed but are not Google's. Disabling one of these was what broke things on a real set:
+# the phone stopped pairing with the TV, and the tuner screen fell back to an input.
+#
+# Add only a name that was checked on this TV. A guess here keeps a package on, which is
+# harmless; a missing name disables something the household needs.
+
+# Live TV, the tuner and the picture menu. The household watches DTV through com.tcl.tv.
+com.tcl.tv
+com.tcl.tvinput
+com.tcl.tv.settings
+com.tcl.tv.remote
+com.tcl.tv.voice
+com.tcl.picture
+
+# Phone remote and phone-app linking (the TCL Home app). Disabling these is what stopped
+# the phone from pairing; tcl/link.sh re-enables them, and this list keeps a later
+# ./scripts/androidtv.sh --apply from taking them away again.
+com.google.android.tv.remote.service
+com.tcl.autopair
+com.tcl.globalkeyoverlay
+com.tcl.magiconnectfree
+com.tcl.smartlink.core
+com.tcl.tv.tclhome_passive
+com.tcl.usercenter
+
+# Screen saver and the ambient backdrop on this set.
+com.tcl.screensaver
+com.tcl.tv.screensaver
+com.google.android.apps.tv.dreamx
+com.google.android.backdrop
+com.android.dreams.basic
+com.android.dreams.phototable
+
+# Search: the microphone path and the on-screen keyboard the voice button uses.
+com.google.android.katniss
+com.google.android.googlequicksearchbox
+
+# The stock launcher. dumbtv home takes HOME over through an accessibility service, and
+# with the stock launcher gone there is nothing to fall back to if that service unbinds.
+com.google.android.leanbacklauncher

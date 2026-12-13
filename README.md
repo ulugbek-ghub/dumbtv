@@ -6,7 +6,7 @@
 </p>
 
 <p align="center"><b>Your TV should do what you paid for.</b><br>
-Ads, tracking and clutter out of your Fire TV. Your apps and HDMI inputs stay.</p>
+Ads, tracking and clutter out of your Fire TV or Android TV. Your apps and HDMI inputs stay.</p>
 
 <p align="center">
   <a href="https://dumbtv.org"><b>dumbtv.org</b></a> ·
@@ -71,7 +71,28 @@ no root:
 - **Leaves your apps alone.** Nothing you watch is removed unless you name it.
 - **Can all be undone** with one command.
 
-## Quick start
+On an Android TV or Google TV set, `./scripts/androidtv.sh` does the package part of the
+same job with that set's own lists, and dumbtv home installs with `./tcl/glass/install.sh`.
+[Android TV and Google TV](#android-tv-and-google-tv) covers the differences.
+
+## Which TV do you have?
+
+| Your TV | What to do | Status |
+|---|---|---|
+| **Fire TV** stick, Cube, or Fire TV Edition television (Fire OS 6, 7, 8) | [Quick start](#quick-start-fire-tv): `./scripts/all.sh` | tested on 40+ devices |
+| **Android TV or Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn, Chromecast…) | [Android TV](#android-tv-and-google-tv): `./scripts/androidtv.sh` | package pass verified on a TCL G10; nine devices done by hand |
+| Fire OS 5 and older | nothing: it refuses `pm disable-user` | not supported |
+| Samsung, LG, Roku, Vizio, Hisense VIDAA, Panasonic, Philips Saphi | no shell for an owner, so nothing to run | [what still works](docs/OTHER-TVS.md) |
+
+The name on the box is not the answer — Hisense and TCL sell both a Fire TV and an
+Android TV under one badge. The TV tells you: **Settings → About** names the system, and
+over ADB it is one line:
+
+```sh
+adb shell getprop ro.product.manufacturer    # Amazon = Fire OS, anything else = Android TV
+```
+
+## Quick start: Fire TV
 
 You need a computer with [`adb`](https://developer.android.com/tools/releases/platform-tools)
 and about ten minutes. On the TV, turn on ADB: **Settings → My Fire TV → About**,
@@ -104,7 +125,25 @@ time, are at [dumbtv.org/start](https://dumbtv.org/start).
 **Rather not do it yourself?** [Tell us about your TV](https://dumbtv.org/help) and
 we will help.
 
-## What you choose
+## Quick start: Android TV and Google TV
+
+Same idea, different lists. Developer options is hidden: open **Settings → System →
+About** (Android TV: **Device Preferences → About**), highlight **Build** and press OK
+until the TV says you are a developer, then turn on **USB debugging** in the Developer
+options that appears. The IP is under **Settings → Network & Internet**.
+
+```sh
+git clone https://github.com/humblemuzzu/dumbtv && cd dumbtv
+adb connect <tv-ip>:5555        # press Allow on the TV
+./scripts/androidtv.sh --dry-run  # what it would disable on YOUR set; changes nothing
+./scripts/androidtv.sh            # shows the plan, then asks
+./tcl/glass/install.sh            # optional: dumbtv home, and HOME lands on it
+```
+
+A pass that only disables packages is safe on any set: it never uninstalls, and
+`--restore` puts back exactly what it changed.
+
+## What you choose on Fire TV
 
 `configure.sh` asks, and nothing is decided for you:
 
@@ -119,7 +158,7 @@ we will help.
 
 Your answers are saved in `dumbtv.conf`; run `configure.sh` again to change them.
 
-## What changes
+## What changes on Fire TV
 
 | | |
 |---|---|
@@ -130,9 +169,10 @@ Your answers are saved in `dumbtv.conf`; run `configure.sh` again to change them
 | **Home screen** | dumbtv home instead of Amazon's: no promo tiles, no sponsored rows. |
 | **Your apps** | Untouched. |
 
-On TCL Google TV the package list is smaller and platform-specific; `tcl/apply.sh`
-does that pass. Everything above except the DNS filter applies there too — the
-filter is Fire OS only for now.
+On an **Android TV or Google TV** set there is no single vendor to enumerate, so the pass
+is a different one — `./scripts/androidtv.sh`, below. The package list is smaller, it never
+uninstalls anything, and the DNS filter is Fire OS only for now: Private DNS on the TV
+covers the same ground there.
 
 [How it works](docs/HOW-IT-WORKS.md) explains each part and why it is needed.
 [dumbtv.org/blocked](https://dumbtv.org/blocked) lists every package, what it does
@@ -156,7 +196,8 @@ on its own, without the rest of dumbtv:
 
 ```sh
 adb connect <tv-ip>:5555
-./launcher/install.sh
+./launcher/install.sh          # Fire TV
+./tcl/glass/install.sh         # Android TV and Google TV: same home screen, own package
 ```
 
 Opening and leaving an app is fast because the expensive work is off the frame
@@ -168,31 +209,47 @@ actually changed. [launcher/README.md](launcher/README.md) explains each one.
 [launcher/README.md](launcher/README.md) covers the settings, wallpapers, icon
 packs and how it takes over the HOME button.
 
-## TCL Google TV
+## Android TV and Google TV
 
-TCL's Google TV sets are the one non-Amazon family with a working path. The
-scripts above refuse them on purpose, because Fire OS packages do not exist there;
-`tcl/apply.sh` drives the same steps by hand instead:
+There is no single list here: a Sony ships Google's packages, a Philips adds its own, and
+the names that carry ads differ by brand. `scripts/androidtv.sh` takes the conservative
+path — it disables a package only if it is **both** in `data/androidtv/packages.txt` and on
+your TV, and nothing is ever uninstalled:
 
 ```sh
-./tcl/apply.sh              # read-only: exactly what would change
-./tcl/apply.sh --apply      # disable the plan on user 0, back up first
-./tcl/apply.sh --restore    # put every package and setting back
+./scripts/androidtv.sh --dry-run   # the plan for this set; changes nothing
+./scripts/androidtv.sh             # shows the plan, then asks
+./scripts/androidtv.sh --restore   # re-enable exactly what it disabled
 ```
 
-It only touches packages that are **both** in `data/androidtv/packages.txt` and on
-your TV, keeps a hard exclusion list, never uninstalls, and writes nothing to
-`/system`. Every run is logged under `tcl/logs/`, which is git-ignored.
+`never-disable.txt` always wins, and so does a per-brand list such as
+`data/androidtv/never-disable-tcl.txt` — that is where the packages a real set needed went
+after they broke something. Anything the vendor refuses prints `PROTECTED`, which is normal.
+Every change is recorded, so `--restore` undoes only that.
 
-`tcl/glass/` holds the launcher build for these sets (`tv.dumbtv.home.glass`),
-installed from source with `./tcl/glass/install.sh`. It is the same home screen,
-signed with a different key and given its own accessibility label so the two
-launchers cannot be confused for one another.
+Your own set: `./scripts/discover.sh` is read-only, lists what is installed and flags the
+names that look like ads. Check each one by disabling it, rebooting, and confirming the home
+screen, inputs, remote and apps still work, before you add it to the list.
 
-`tcl/state.sh` writes everything that has been set up on such a TV — the launcher's
-Options, the app row order, the wallpaper, the TCL settings and the packages already
-dealt with — to `tcl/state/` and to `/sdcard/dumbtv/` on the TV, so the next session
-reads it instead of starting over. See [tcl/README.md](tcl/README.md).
+For a second opinion on Android TV,
+[Gathin23/cleanyourtv](https://github.com/Gathin23/cleanyourtv) has tested lists for 200+
+models.
+
+### dumbtv home on these sets
+
+`tcl/glass/` holds the launcher for them (`tv.dumbtv.home.glass`), installed from source
+with `./tcl/glass/install.sh`. It is the same home screen, signed with a different key and
+given its own accessibility label so the two launchers cannot be confused for one another.
+The installer builds it, binds it to HOME and takes the HOME key over with an accessibility
+Guard that replaces Google's launcher, which the package manager keeps resolving to whatever
+`set-home-activity` says. It leaves the stock launcher installed, so there is a fallback if
+the service ever unbinds. Verified on a TCL G10 (Android 14); the TCL-only app-ops are
+skipped on other brands, but no other brand has been tested.
+
+`tcl/state.sh` writes everything that has been set up on such a TV — the launcher's Options,
+the app row order, the wallpaper, the TCL settings and the packages already dealt with — to
+`tcl/state/` and to `/sdcard/dumbtv/` on the TV, so the next session reads it instead of
+starting over. See [tcl/README.md](tcl/README.md).
 
 ### Bluetooth speakers that disconnect by themselves
 
@@ -268,8 +325,8 @@ every model with its menu paths and quirks.
 | [Fire TV 4-Series 55" EU (AFTNA67200)](catalog/devices/fireos-amazon-aftna67200.yaml) | 8.1 | partial | [@Chartmann96](https://github.com/Chartmann96) |
 | [Hisense 58U6HF Fire TV (AFTHA001), PS7715.5585N](catalog/devices/fireos-hisense-aftha001-ps7715.yaml) | 7.7 | untested | [@w3dd1e](https://github.com/w3dd1e) |
 
-Android TV and Google TV reports, run by hand from the lists in
-`data/androidtv/`:
+Android TV and Google TV reports, from `data/androidtv/` with the package pass as it
+existed at the time:
 
 | Device | Android | Tested by |
 |---|---|---|
@@ -291,9 +348,7 @@ Android TV and Google TV reports, run by hand from the lists in
 For a full Android TV and Google TV tool, see
 [cleanyourtv](https://github.com/Gathin23/cleanyourtv). Samsung, LG, Roku and other
 TVs give owners no way in; [docs/OTHER-TVS.md](docs/OTHER-TVS.md) explains each
-one and what you can still do.
-
-**Your TV not here?** Run it, then `./scripts/contribute.sh`. It writes the report
+one and what you can still do.**Your TV not here?** Run it, then `./scripts/contribute.sh`. It writes the report
 for you. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
 ## Undo
@@ -307,10 +362,11 @@ settings the TV had before (from the snapshot `preflight.sh` takes), removes the
 filter and gives HOME back to Amazon. An app you asked to have uninstalled comes
 back from the Appstore.
 
-On TCL Google TV, `./tcl/apply.sh --restore` re-enables the packages it disabled
-and puts back the Bluetooth settings it changed, and
-`./tcl/glass/install.sh --undo` hands HOME back to Google's launcher. The two
-launchers are separate apps, so undoing one leaves the other installed.
+On Android TV and Google TV, `./scripts/androidtv.sh --restore` re-enables the packages
+the pass disabled and nothing else, and `./tcl/glass/install.sh --undo` hands HOME back to
+Google's launcher. The two launchers are separate apps, so undoing one leaves the other
+installed. On a TCL set, `./tcl/apply.sh --restore` also puts back the Bluetooth settings
+that pass changes.
 
 ## Good to know
 
@@ -336,7 +392,8 @@ launchers are separate apps, so undoing one leaves the other installed.
 | [YouTube](docs/YOUTUBE.md) | why its ads cannot be blocked, and SmartTube |
 | [Why not replace the OS](docs/WHY-NOT-REPLACE-OS.md) | the locked boot chain |
 | [dumbtv home](launcher/README.md) | the launcher |
-| [TCL Google TV](tcl/glass/README.md) | the glass launcher for TCL sets |
+| [Android TV pass](docs/OTHER-TVS.md#android-tv-and-google-tv) | `scripts/androidtv.sh` and the per-brand lists |
+| [TCL Google TV](tcl/README.md) | the glass launcher, the state capture and this set's notes |
 | [Device catalog](catalog/README.md) | per-model notes |
 | [AGENTS.md](AGENTS.md) | instructions for coding agents |
 | [Press](docs/PRESS.md) | coverage |

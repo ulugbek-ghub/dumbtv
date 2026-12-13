@@ -59,7 +59,7 @@ Every step is undone by `./scripts/restore.sh`.
 |---|---|
 | Fire OS 6, 7, 8 (`ro.product.manufacturer` starts with `Amazon`) | the scripts below |
 | Fire OS 5 and older | nothing: they refuse `pm disable-user`. Say so. |
-| Android TV, Google TV | by hand, from `data/androidtv/packages.txt` and its `never-disable.txt`; read [docs/OTHER-TVS.md](docs/OTHER-TVS.md) first. The scripts refuse these. |
+| Android TV, Google TV | `./scripts/androidtv.sh` (lists in `data/androidtv/`, brand list `never-disable-<brand>.txt`); read [docs/OTHER-TVS.md](docs/OTHER-TVS.md) first. The Fire OS scripts refuse these. |
 | Samsung, LG, Roku, Vizio, Hisense VIDAA, Panasonic, Philips Saphi | no shell for an owner. Say so plainly, point at [docs/OTHER-TVS.md](docs/OTHER-TVS.md), and do not invent steps. |
 
 Check [catalog/devices/](catalog/devices/) for the model first: the menu path,
@@ -202,10 +202,38 @@ path. Use the table below; do not disable more packages.
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) has the rest, sorted by
 symptom.
 
+## An Android TV or Google TV set
+
+`./scripts/androidtv.sh` is the pass, and it is built to be wrong-safe: it disables only a
+package that is both in `data/androidtv/packages.txt` and on that TV, so a name from
+another brand is reported `absent`. `never-disable.txt` and the brand list
+`data/androidtv/never-disable-<brand>.txt` always win. It never uninstalls.
+
+```sh
+./scripts/androidtv.sh --dry-run    # the plan; changes nothing
+./scripts/androidtv.sh              # asks, then disables what it listed
+./scripts/androidtv.sh --restore    # re-enable exactly what it disabled
+```
+
+Three rules for these sets:
+
+1. **Read the plan out before the first change.** `PROTECTED` is normal. `SUSPECT` is not:
+   stop and report it rather than adding packages to work around it.
+2. **Never disable one of the four that keeps the TV usable** — the stock launcher, the
+   settings app, `systemui`, the TV input framework. The brand lists carry these; do not
+   take one out to "finish the pass".
+3. **HOME still needs the Guard.** On Google TV the package manager resolves HOME to
+   `launcherx` whatever `set-home-activity` says, so dumbtv home replaces it through an
+   accessibility service. `tcl/glass/install.sh` sets that up on any Android TV (the
+   TCL-only app-ops are skipped elsewhere). Never `am force-stop` the launcher: it wipes
+   the setting, and HOME falls through to the stock launcher. The glass build re-writes it
+   when it next starts, but the fix is still opening the app by hand.
+
 ## This repo's own TCL set
 
-The TV behind the `tcl/` work is a TCL G10 on Android TV (SDK 34), not Fire OS, so the
-scripts here refuse it and the work is done by hand from that folder. Its state — the home
+The TV behind the `tcl/` work is a TCL G10 on Android TV (SDK 34), not Fire OS, so
+`./scripts/debloat.sh` and the rest refuse it and `./scripts/androidtv.sh` is the pass. Its
+state — the home
 screen's Options, the app row order, the wallpaper, the TCL settings, the packages already
 dealt with and the fixes already made — is recorded in [tcl/state/STATE.md](tcl/state/STATE.md)
 and on the TV at `/sdcard/dumbtv/STATE.md`. **Read it before changing anything there**;

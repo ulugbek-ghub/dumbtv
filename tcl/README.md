@@ -18,7 +18,7 @@ adb shell cat /sdcard/dumbtv/STATE.md
 |---|---|
 | `state/` | the capture: `STATE.md`, the live `home.conf`, the wallpaper, `settings.txt`, `packages-disabled.txt` |
 | `state.sh` | writes that capture — to this folder and to `/sdcard/dumbtv/` on the TV |
-| `apply.sh` | the package pass: disable, never uninstall; dry run unless `--apply`, undo with `--restore` |
+| `apply.sh` | the TCL-only extra: Bluetooth-speaker settings and the pairing packages, on top of the shared package pass |
 | `link.sh` | re-enables only the TCL/Google phone-pairing packages an earlier session had disabled |
 | `glass/` | the launcher: source, build, install, release check, host tests |
 | `home-glass.conf` | hand-maintained launcher config; `state/home.conf` is the live copy |
@@ -28,6 +28,10 @@ adb shell cat /sdcard/dumbtv/STATE.md
 ## Commands
 
 ```sh
+./scripts/androidtv.sh --dry-run   # the package pass for this set; changes nothing
+./scripts/androidtv.sh             # asks, then disables the listed ones
+./scripts/androidtv.sh --restore   # re-enable exactly what it disabled
+
 ./tcl/state.sh                  # capture this TV's state (read-only on the TV)
 ./tcl/state.sh --check          # does the TV still match state/?
 ./tcl/state.sh --restore        # put home.conf and the wallpaper back, then restart home
@@ -37,8 +41,8 @@ adb shell cat /sdcard/dumbtv/STATE.md
 ./tcl/glass/install.sh --undo   # hand HOME back to the stock launcher
 ./tcl/glass/release-check.sh    # version, package and manifest checks
 
-./tcl/apply.sh                  # show what the package pass would disable
-./tcl/apply.sh --apply          # disable it on user 0
+./tcl/apply.sh                  # the TCL-only extra (Bluetooth speaker settings)
+./tcl/apply.sh --apply          # apply it on user 0
 ```
 
 `ADB_SERIAL=<ip>:5555` picks the TV when several are attached. The scripts refuse Fire OS
