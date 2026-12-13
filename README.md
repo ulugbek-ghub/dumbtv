@@ -79,8 +79,8 @@ same job with that set's own lists, and dumbtv home installs with `./tcl/glass/i
 
 | Your TV | What to do | Status |
 |---|---|---|
-| **Fire TV** stick, Cube, or Fire TV Edition television (Fire OS 6, 7, 8) | [Quick start](#quick-start-fire-tv): `./scripts/all.sh` | tested on 40+ devices |
-| **Android TV or Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn, Chromecast…) | [Android TV](#android-tv-and-google-tv): `./scripts/androidtv.sh` | package pass verified on a TCL G10; nine devices done by hand |
+| **Fire TV** stick, Cube, or Fire TV Edition television (Fire OS 6, 7, 8) | [Quick start](#quick-start-fire-tv): `./scripts/all.sh` | tested on 42 devices |
+| **Android TV or Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn, Chromecast…) | [Android TV](#android-tv-and-google-tv): `./scripts/androidtv.sh` | package pass verified on a TCL G10; 14 devices in the catalog, done by hand |
 | Fire OS 5 and older | nothing: it refuses `pm disable-user` | not supported |
 | Samsung, LG, Roku, Vizio, Hisense VIDAA, Panasonic, Philips Saphi | no shell for an owner, so nothing to run | [what still works](docs/OTHER-TVS.md) |
 

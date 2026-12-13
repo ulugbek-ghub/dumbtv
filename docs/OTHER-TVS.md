@@ -9,7 +9,7 @@ run commands on it, without root and without opening the case?
 | **Fire OS 6** (2017–2018 devices) | yes, some are protected | yes, `Keeper` + usage stats | yes | tested on a Stick 4K (AFTMM); own lists in `data/fireos6/` |
 | **Fire OS 7** (Android 9) | yes, some are protected | yes, accessibility `Guard` | yes | **tested end to end, what this repo was built on** |
 | **Fire OS 8** (Android 11) | yes, protected list differs | yes, accessibility `Guard` (launcher 1.2 and later) | yes, with one step in the app | tested end to end on a Fire TV Edition television (AFTOLCBC82), plus four stick reports |
-| **Android TV / Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn…) | yes: `./scripts/androidtv.sh` disables the listed ones on your TV and `--restore` undoes it | yes, dumbtv home (installed from `tcl/glass/`) | yes, Private DNS or a local-VPN app | nine devices done by hand in the catalog; the package pass is now a script, verified on a TCL G10 |
+| **Android TV / Google TV** (Sony, TCL, Philips, Hisense, Xiaomi, onn…) | yes: `./scripts/androidtv.sh` disables the listed ones on your TV and `--restore` undoes it | yes, dumbtv home (installed from `tcl/glass/`) | yes, Private DNS or a local-VPN app | 14 devices in the catalog, done by hand; the package pass is now a script, verified on a TCL G10 |
 | **Samsung Tizen** | store apps only | no | no | a wall without root |
 | **LG webOS** | no | no | no | dev mode installs apps, nothing else |
 | **Roku TV** (TCL/Hisense/Sharp) | no | no | no | control API only |
@@ -124,7 +124,7 @@ work before you add it to `data/androidtv/packages.txt`.
 
 `data/androidtv/packages.txt` holds the entries verified on real hardware (an onn 4K
 Pro and a Philips 24NA), `data/androidtv/never-disable-tcl.txt` the TCL packages that
-must stay on, and `catalog/devices/androidtv-*.yaml` records nine devices. A package
+must stay on, and `catalog/devices/androidtv-*.yaml` records 14 devices. A package
 that is not in the list is never touched, so a set with none of them is a no-op.
 
 For Android TV and Google TV, [Gathin23/cleanyourtv](https://github.com/Gathin23/cleanyourtv)
