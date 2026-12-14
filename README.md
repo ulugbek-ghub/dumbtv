@@ -249,7 +249,10 @@ skipped on other brands, but no other brand has been tested.
 `tcl/state.sh` writes everything that has been set up on such a TV — the launcher's Options,
 the app row order, the wallpaper, the TCL settings and the packages already dealt with — to
 `tcl/state/` and to `/sdcard/dumbtv/` on the TV, so the next session reads it instead of
-starting over. See [tcl/README.md](tcl/README.md).
+starting over. [tcl/state/DECISIONS.md](tcl/state/DECISIONS.md) records why each value is what
+it is, so a later pass does not "fix" a number that was chosen on purpose.
+`./tcl/check.sh` is the single check: one pass/fail table, no changes, and every warning names
+the command that clears it. See [tcl/README.md](tcl/README.md).
 
 ### Bluetooth speakers that disconnect by themselves
 

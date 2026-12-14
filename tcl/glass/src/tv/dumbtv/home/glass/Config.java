@@ -119,7 +119,45 @@ final class Config {
             new String[] {"on", "off"},
             new String[] {"Shown", "Hidden"});
 
-    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, CLOCK, WEATHER, MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, LOCK, GARLAND};
+    /**
+     * Bigger text for a viewer who sits further back. It scales the clock, the date, the weather
+     * line, the row titles and the name drawn on a tile; it does not resize the tiles, so the
+     * layout is unchanged and nothing has to be re-measured.
+     */
+    static final Choice TEXT = new Choice("text", "Text size", "normal",
+            new String[] {"normal", "large", "xlarge"},
+            new String[] {"Normal", "Large", "Extra large"});
+
+    /**
+     * A dimmer screen in the evening. Written the way it is said: {@code 22-07} is ten at night
+     * until seven. It adds {@link Night#EXTRA_DIM} percent to Image dim and drops it again in
+     * the morning, so the picture is what softens, not the remote's settings.
+     */
+    static final Choice NIGHT = new Choice("night", "Night dim", "off",
+            new String[] {"off", "21-06", "22-07", "23-08"},
+            new String[] {"Off", "21:00 to 06:00", "22:00 to 07:00", "23:00 to 08:00"});
+
+    /**
+     * A few pixels of parallax on the wallpaper as the focus moves. Off by default: it is the
+     * one effect that can look cheap on a television GPU, so it is opt-in and can be turned
+     * off from the remote without a rebuild.
+     */
+    static final Choice WOBBLE = new Choice("wobble", "Wallpaper movement", "off",
+            new String[] {"off", "on"},
+            new String[] {"Still", "Slight"});
+
+    static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, TEXT, CLOCK, WEATHER,
+            MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, NIGHT, ROTATE, WOBBLE, LOCK, GARLAND};
+
+    /**
+     * Where the order comes from. A tile named here is always in this position, whatever
+     * {@code apps.order} says, so a reinstall, a restore or another agent rewriting the order
+     * cannot move it. Used for the three the household starts from; TCL's live TV app is third.
+     */
+    static final String PINNED = "apps.pinned";
+
+    /** The weather reading, kept in its own small file so a boot without Wi-Fi still shows one. */
+    private static final String WEATHER_CACHE = "weather.txt";
 
     /** Folder of wallpapers, next to home.conf, that Background › Image file rotates through. */
     static final String WALLPAPERS = "wallpapers";
@@ -139,6 +177,9 @@ final class Config {
     private final File sharedFile;
     /** What was last applied from the media folder, so the same push is not applied twice. */
     private final File appliedFile;
+    /** The last settings that read back cleanly, restored only if home.conf goes missing. */
+    private final File goodFile;
+    private final File weatherFile;
     private final Map<String, String> values = new LinkedHashMap<>();
     private long signature = Long.MIN_VALUE;
     private int version;
@@ -161,6 +202,8 @@ final class Config {
         shared = (media != null && media.length > 0 && media[0] != null) ? media[0] : null;
         sharedFile = shared == null ? null : new File(shared, FILE);
         appliedFile = new File(dir, FILE + ".applied");
+        goodFile = new File(dir, FILE + ".good");
+        weatherFile = new File(dir, WEATHER_CACHE);
         refresh();
     }
 
@@ -174,7 +217,8 @@ final class Config {
         if (sig == signature) return;
         signature = sig;
         values.clear();
-        if (file.isFile()) read();
+        if (file.isFile()) read(file);
+        else heal();
         if (mergeShared()) save();
         version++;
     }
@@ -215,8 +259,26 @@ final class Config {
         return true;
     }
 
-    private void read() {
-        values.putAll(parse(file));
+    private void read(File from) {
+        values.putAll(parse(from));
+    }
+
+    /**
+     * home.conf went missing: a wiped data folder, a failed push, a factory-fresh install of the
+     * same package. If the last copy that read back cleanly is still there, put it back instead
+     * of starting from defaults — that is the difference between a TV that comes back the way it
+     * was and one that has to be set up again from a computer.
+     *
+     * Only a missing file is repaired. An empty or short file is what the owner chose, and is
+     * left alone.
+     */
+    private void heal() {
+        if (!goodFile.isFile()) return;
+        Map<String, String> saved = parse(goodFile);
+        if (saved.isEmpty()) return;
+        values.putAll(saved);
+        Log.i("dumbtv", "home.conf was missing; restored the last good copy");
+        save();
     }
 
     private static Map<String, String> parse(File f) {
@@ -237,6 +299,8 @@ final class Config {
 
     private void save() {
         writeSettings(file, values);
+        // Kept beside the real file, not instead of it: read only when home.conf disappears.
+        writeSettings(goodFile, values);
         signature = signature();
     }
 
@@ -258,6 +322,37 @@ final class Config {
             return;
         }
         if (!tmp.renameTo(target)) Log.w("dumbtv", "could not replace " + target);
+    }
+
+    /** The last weather reading, or "" when there has never been one. */
+    String weatherCache() {
+        if (!weatherFile.isFile()) return "";
+        try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(new FileInputStream(weatherFile), StandardCharsets.UTF_8))) {
+            String line = r.readLine();
+            return line == null ? "" : line.trim();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * Remembers a reading so a TV that boots before its Wi-Fi does still shows yesterday's
+     * weather instead of an empty line. Written only when the line changed, so it is a few
+     * bytes on flash per hour at most, not per tick.
+     */
+    void setWeatherCache(String line) {
+        if (line == null || line.isEmpty() || line.equals(weatherCache())) return;
+        File tmp = new File(dir, WEATHER_CACHE + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(line.getBytes(StandardCharsets.UTF_8));
+            out.write('\n');
+            out.getFD().sync();
+        } catch (IOException e) {
+            Log.w("dumbtv", "could not write the weather cache", e);
+            return;
+        }
+        if (!tmp.renameTo(weatherFile)) Log.w("dumbtv", "could not replace the weather cache");
     }
 
     String get(String key, String fallback) {

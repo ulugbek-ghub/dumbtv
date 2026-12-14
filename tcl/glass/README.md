@@ -7,11 +7,13 @@ installed and enabled.
 
 It is a plain Java Android launcher. It has no ads, no recommended rows, no
 account and no update checks. It declares `INTERNET` only for the optional weather
-line, `SYSTEM_ALERT_WINDOW` for the background HOME launch, and the legacy usage,
-boot and task permissions capped at SDK 27 for the Fire OS 6 Keeper, which the
-Glass build does not reach. The old Clear RAM button and its
-`KILL_BACKGROUND_PROCESSES` permission were removed, because a launcher that
-kills other apps is a launcher that fights the TV.
+line, `SYSTEM_ALERT_WINDOW` for the background HOME launch, and the legacy usage
+and task permissions capped at SDK 27 for the Fire OS 6 Keeper, which the Glass
+build does not reach. `RECEIVE_BOOT_COMPLETED` is **not** capped here, unlike the
+Fire OS launcher: on this set HOME is held by the accessibility Guard, and a power
+cut that wipes it has to be repaired at boot with nobody at the TV. The old Clear
+RAM button and its `KILL_BACKGROUND_PROCESSES` permission were removed, because a
+launcher that kills other apps is a launcher that fights the TV.
 
 ## Compatibility
 
@@ -218,6 +220,8 @@ The installer prints the same evidence at the end of a successful run.
 | TV on the remote | TCL's live TV screen, on the tuner once channels are scanned |
 | Back on the home screen | jump to the first tile |
 | Back on an input | back to the home screen |
+| Hold Back for 2.5 s | the test pattern: colour bars, grey ramp, overscan border, pixel grid |
+| Back on the test pattern | back to the home screen |
 
 The app row is a single horizontal strip in the default `layout=rows` (set in
 `home-glass.conf`). The focused tile is kept centered, and every focus move,
@@ -270,6 +274,50 @@ the TV's own clock on every tick, so nobody has to remember.
 The installer does not overwrite them. SF Pro is read from the media folder at
 runtime and is not bundled in the APK. A factory reset or a wiped media folder
 removes it; re-push the owner's copy to restore it.
+
+### The clock in the wallpaper
+
+Weather is off by default and needs `weather.lat` / `weather.lon` in the settings
+file. When it is on, the same Open-Meteo call that fills the weather line also
+carries `is_day` and the day's `sunrise` / `sunset`, and those tint the wallpaper:
+warm for 45 minutes either side of sunrise and sunset, cool at night, nothing in
+daylight. It costs no second request and no second timer, and the tint is one
+stored colour, rewritten only when the phase changes. Without a reading the clock
+alone still gives day and night, so a TV that has not reached the network looks
+right anyway.
+
+### Night, text size and movement
+
+Three settings that change the screen rather than the layout, all in Options:
+
+- **Night dim** (`night=22-07` and so on) adds 22 points to Image dim inside the
+  window, to a maximum of 80, and lays a 15% veil over the whole screen. The veil
+  is what dims the clock and the tiles as well; a background dim alone cannot,
+  because the background may be black. The hour is read on every tick, so the
+  window opens and closes without a reboot or an alarm.
+- **Text size** (`text=large|xlarge`) scales the clock, date, weather, section
+  titles and tile names by 1.18 or 1.4. Tiles keep their size, so nothing
+  re-flows.
+- **Wallpaper movement** (`wobble=on`) offsets the picture by up to 10 dp against
+  the focus, with the wallpaper scaled to 1.03 so no edge can show. It is off by
+  default, and it is skipped entirely when the system's animation scale is 0.
+
+A tile listed in `apps.pinned` is always in that position, whatever `apps.order`
+says, and cannot be moved or hidden from the tile menu. Pins are the fix for an
+order that used to drift after a reinstall or a pushed default file.
+
+### When it goes wrong
+
+`crash.txt` in the media folder holds the last three uncaught exceptions, newest
+first: time, version, thread, message and stack. It is written inside the handler,
+before the process dies, so a black screen leaves its own explanation behind.
+`home.conf.good` is the last settings file that read back cleanly, restored only
+if `home.conf` disappears. `home.conf.bak.<stamp>` is what the previous change
+replaced.
+
+The home screen also repairs its own HOME takeover: on start, on resume, at boot,
+after an update, and on a six-hourly inexact alarm. Nothing is scheduled while the
+Guard is already bound, so the alarm costs a settings read, not a wake-up.
 
 ## Undo
 

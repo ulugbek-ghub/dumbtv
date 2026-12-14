@@ -16,8 +16,9 @@ adb shell cat /sdcard/dumbtv/STATE.md
 
 | | |
 |---|---|
-| `state/` | the capture: `STATE.md`, the live `home.conf`, the wallpaper, `settings.txt`, `packages-disabled.txt` |
-| `state.sh` | writes that capture — to this folder and to `/sdcard/dumbtv/` on the TV |
+| `state/` | the capture: `STATE.md`, `DECISIONS.md`, the live `home.conf`, the wallpaper, `settings.txt`, `packages-disabled.txt` |
+| `state.sh` | writes that capture — to this folder and to `/sdcard/dumbtv/` on the TV; also `--check`, `--diff`, `--set`, `--restore` |
+| `check.sh` | the one check: a pass/fail table for the TV, read-only |
 | `apply.sh` | the TCL-only extra: Bluetooth-speaker settings and the pairing packages, on top of the shared package pass |
 | `link.sh` | re-enables only the TCL/Google phone-pairing packages an earlier session had disabled |
 | `glass/` | the launcher: source, build, install, release check, host tests |
@@ -32,8 +33,11 @@ adb shell cat /sdcard/dumbtv/STATE.md
 ./scripts/androidtv.sh             # asks, then disables the listed ones
 ./scripts/androidtv.sh --restore   # re-enable exactly what it disabled
 
+./tcl/check.sh                  # is the TV still set up? one table, changes nothing
 ./tcl/state.sh                  # capture this TV's state (read-only on the TV)
 ./tcl/state.sh --check          # does the TV still match state/?
+./tcl/state.sh --diff           # the same, in words: "dim: the TV shows 60%, the file says 40%"
+./tcl/state.sh --set dim=60     # change one setting: validated, backed up, applied, restarted
 ./tcl/state.sh --restore        # put home.conf and the wallpaper back, then restart home
 
 ./tcl/glass/build.sh            # build the launcher from source
@@ -47,6 +51,16 @@ adb shell cat /sdcard/dumbtv/STATE.md
 
 `ADB_SERIAL=<ip>:5555` picks the TV when several are attached. The scripts refuse Fire OS
 and refuse a TV that is not answering, rather than guessing.
+
+`--set` reads its list of legal values out of `glass/src/.../Config.java` through
+`glass/choices.py`, so it cannot offer a value the installed build would ignore, and an
+unknown key is refused instead of written. Every write keeps the previous file —
+`state/backups/home.conf.<stamp>` here and `home.conf.bak.<stamp>` beside the live file on the
+TV — so `--restore` can be run twice without harm. `python3 glass/choices.py --check` is the
+test that the docs, the config files and the code still agree; it runs in CI.
+
+**Why a value is what it is** lives in [state/DECISIONS.md](state/DECISIONS.md), not in a
+session log. Read it before changing a setting that looks wrong.
 
 ## Hard rules for this set
 

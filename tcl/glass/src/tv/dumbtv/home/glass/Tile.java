@@ -25,8 +25,15 @@ import java.util.WeakHashMap;
 
 /**
  * Liquid Glass tile: a translucent rounded panel over the crisp wallpaper, a hairline edge,
- * a soft top sheen and a restrained focus lift. Art only — no title underneath; the banner
- * or icon is the whole label, as on tvOS.
+ * a soft top sheen and a restrained focus lift.
+ *
+ * The art is the label at rest, as on tvOS. Options › App names puts the name back: always, or
+ * only while the tile has the focus, which is the default and the reason a rename is visible
+ * without making the row look like a list.
+ *
+ * An input that the TV reports as disconnected is drawn darker with its name dimmed, so an
+ * HDMI with nothing behind it does not look exactly like one that works. It stays clickable:
+ * the state changes as devices are switched on, and the row is rebuilt when it does.
  */
 final class Tile extends View {
     private static final float FOCUS_SCALE = 1.05f;
@@ -51,13 +58,17 @@ final class Tile extends View {
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint inner = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint name = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint band = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** "never", "always" or "focus", from Options › App names. */
+    private final String labels;
     private boolean moving;
     /** 0 at rest, 1 focused; animates the fill, the accent edge and the soft glow together. */
     private float focusProgress;
     private ValueAnimator focusAnimator;
 
     Tile(Context c, Item item, String kind, CharSequence title, int cardW, int cardH,
-            int accent) {
+            int accent, float textScale, String labels) {
         super(c);
         this.item = item;
         this.kind = kind;
@@ -92,7 +103,12 @@ final class Tile extends View {
         inner.setColor(Ui.TEXT);
         inner.setTypeface(Ui.MEDIUM);
         inner.setTextAlign(Paint.Align.CENTER);
-        inner.setTextSize(Ui.dp(c, app ? 14 : 17));
+        inner.setTextSize(Ui.dp(c, app ? 14 : 17) * textScale);
+        this.labels = labels;
+        name.setColor(Ui.TEXT);
+        name.setTypeface(Ui.MEDIUM);
+        name.setTextAlign(Paint.Align.CENTER);
+        name.setTextSize(Ui.dp(c, 13) * textScale);
 
         setFocusable(true);
         setClickable(true);
@@ -120,6 +136,10 @@ final class Tile extends View {
                 0x38FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         depth.setShader(new LinearGradient(0, cardH * 0.62f, 0, cardH,
                 0x00000000, 0x26000000, Shader.TileMode.CLAMP));
+        // Behind a name at the bottom of the card, so white text stays readable over art that
+        // runs bright at that edge. Drawn only when a name is drawn.
+        band.setShader(new LinearGradient(0, cardH * 0.55f, 0, cardH,
+                0x00000000, 0x9E000000, Shader.TileMode.CLAMP));
         setPivotX(cardW / 2f);
         setPivotY(cardH / 2f);
     }
@@ -217,7 +237,28 @@ final class Tile extends View {
         }
         canvas.drawRect(card, sheen);
         canvas.drawRect(card, depth);
+        if (isApp() && !"never".equals(labels)) {
+            // "always" draws it at rest; "focus" fades it in with the focus, so the row still
+            // reads as art when nobody is on it.
+            float alpha = "always".equals(labels) ? 1f : focusProgress;
+            if (alpha > 0.01f) {
+                canvas.drawRect(card, band);
+                int was = name.getAlpha();
+                name.setAlpha(Math.round(255 * alpha));
+                float baseline = cardH - Ui.dp(getContext(), 9);
+                CharSequence s = TextUtils.ellipsize(title, name,
+                        cardW - Ui.dp(getContext(), 20), TextUtils.TruncateAt.END);
+                canvas.drawText(s, 0, s.length(), cardW / 2f, baseline, name);
+                name.setAlpha(was);
+            }
+        }
         if (moving) canvas.drawColor(0x99000000);
+        // An input with nothing behind it: darker pane, dimmed name. Inside the clip so the
+        // rounded edge still reads as a card and the tile does not become a grey rectangle.
+        if (dead()) {
+            fill.setColor(0x8C000000);
+            canvas.drawRect(card, fill);
+        }
         canvas.restore();
 
         if (item.state == TvInputManager.INPUT_STATE_CONNECTED) {
@@ -247,6 +288,19 @@ final class Tile extends View {
                     radius - ew, radius - ew, ring);
             drawArrows(canvas);
         }
+    }
+
+    private boolean isApp() {
+        return Catalog.APPS.equals(kind);
+    }
+
+    /**
+     * True only when the TV says the input is disconnected. The unknown state is not treated as
+     * dead: on this firmware a passthrough input with no session reports unknown, and greying
+     * those would grey every input on a working TV.
+     */
+    private boolean dead() {
+        return !isApp() && item.state == TvInputManager.INPUT_STATE_DISCONNECTED;
     }
 
     private void drawLine(Canvas canvas, TextPaint paint, float x, float baseline) {

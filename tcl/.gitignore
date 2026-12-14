@@ -3,3 +3,6 @@ report/
 apk/
 glass/build/
 glass/release.keystore
+# Every settings write keeps the file it replaced; they are for undoing a change, not
+# for committing. The live copy and the reasons stay tracked.
+state/backups/

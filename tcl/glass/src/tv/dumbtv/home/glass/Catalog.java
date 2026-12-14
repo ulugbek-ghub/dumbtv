@@ -110,17 +110,37 @@ final class Catalog {
         return visible(cfg, kind, all, null);
     }
 
-    /** As above, then newest first by {@code recent} (package to last-used time) when it is set. */
+    /**
+     * As above, then newest first by {@code recent} (package to last-used time) when it is set.
+     *
+     * Pinned tiles come first, in the order they are pinned, and are shown even if a hide list
+     * carries them: a pin is a stronger statement than a hide, and a stack of pins that one of
+     * them is quietly missing from is worse than either rule alone. The rest follow the user's
+     * order, so the tiles that are not pinned behave exactly as before.
+     */
     static List<Item> visible(Config cfg, String kind, List<Item> all, Map<String, Long> recent) {
         List<String> order = cfg.list(kind + ".order");
+        List<String> pins = pins(cfg, kind);
         List<Item> out = new ArrayList<>();
         for (Item it : all) {
-            if (shown(cfg, kind, it)) out.add(it);
+            if (shown(cfg, kind, it) || pins.contains(it.id)) out.add(it);
         }
         Collections.sort(out, (a, b) -> Integer.compare(rank(order, a.id), rank(order, b.id)));
+        if (!pins.isEmpty()) {
+            Collections.sort(out, (a, b) -> Integer.compare(rank(pins, a.id), rank(pins, b.id)));
+        }
         // The sort is stable, so apps with no record keep the user's order after the rest.
         if (recent != null) Collections.sort(out, (a, b) -> Recent.compare(recent, a.id, b.id));
         return out;
+    }
+
+    /** The pin list that applies to {@code kind}; only apps can be pinned. */
+    static List<String> pins(Config cfg, String kind) {
+        return APPS.equals(kind) ? cfg.list(Config.PINNED) : new ArrayList<>();
+    }
+
+    static boolean pinned(Config cfg, Item it) {
+        return cfg.list(Config.PINNED).contains(it.id);
     }
 
     private static int rank(List<String> order, String id) {
@@ -128,9 +148,17 @@ final class Catalog {
         return i < 0 ? Integer.MAX_VALUE : i;
     }
 
-    /** Saves {@code ids} as the new order, keeping the old positions of hidden items after them. */
+    /**
+     * Saves {@code ids} as the new order, keeping the old positions of hidden items after them.
+     *
+     * Pinned ids are written back at the front, in pin order, so a drag that never reaches them
+     * cannot shuffle them, and the saved order continues to agree with what is on screen.
+     */
     static void saveOrder(Config cfg, String kind, List<String> ids) {
-        List<String> order = new ArrayList<>(ids);
+        List<String> order = new ArrayList<>(pins(cfg, kind));
+        for (String id : ids) {
+            if (!order.contains(id)) order.add(id);
+        }
         for (String id : cfg.list(kind + ".order")) {
             if (!order.contains(id)) order.add(id);
         }

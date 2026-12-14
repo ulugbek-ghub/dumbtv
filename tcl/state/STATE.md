@@ -21,6 +21,12 @@ This file is in two places, identical:
 | TCL live TV app | `com.tcl.tv` 3.19.00_30d302d_260610 |
 | Disabled packages | 32 (see packages-disabled.txt) |
 
+**1.7.0 is built and waiting in this repo, not yet on the TV** (the panel was unreachable
+when it was written). It adds the night dim, the sunrise/sunset light on the wallpaper, a
+bigger-text option, the wallpaper wobble, a test pattern on a held BACK, crash notes, and a
+six-hour self-repair. It keeps every setting above. Install it with `./tcl/glass/install.sh`
+while someone is at the TV; `1.6.0` stays installed and working until then.
+
 That count includes `tv.dumbtv.home`, the duplicate launcher switched off by
 `tcl/glass/install.sh` so it cannot take HOME. It is not part of the package pass.
 
@@ -53,10 +59,21 @@ is the live copy, which is what the TV actually runs.
 | accent | white |
 | garland | on |
 | weather | on |
+| text | normal (default) |
+| night | off (default) |
+| wobble | off (default) |
 
 App row order, first four: com.tcl.tv com.google.android.youtube.tv uz.telecom.telecomtv com.vk.tv
 
-TCL's live TV app is in the app row, first. Hidden tiles: com.vectorunit.purple.googleplay.
+Pinned, always first in this order: com.google.android.youtube.tv, uz.telecom.telecomtv,
+com.tcl.tv. A pinned tile cannot be moved or hidden from the TV; TCL's live TV app is pinned
+third on purpose, so it stays there after a reinstall or a pushed default file.
+
+TCL's live TV app is in the app row, third. Hidden tiles: com.vectorunit.purple.googleplay.
+
+**Why each value is what it is** is in `tcl/state/DECISIONS.md`, also on the TV at
+`/sdcard/dumbtv/DECISIONS.md`. Read that before "correcting" a value that looks wrong: it
+records the ones that were chosen, and the three times a default silently replaced one.
 
 ## Wallpaper
 
@@ -166,9 +183,36 @@ ones that matter beyond taste:
 | Phone pairing fix | `tcl/link.sh` — re-enables only the TCL/Google pairing packages |
 | Session history | `tcl/REPORT.md`, `tcl/logs/` (git-ignored) |
 | Config default | `tcl/home-glass.conf` — the hand-maintained copy; this folder's is the live one |
+| Why the values are what they are | `tcl/state/DECISIONS.md`, and `/sdcard/dumbtv/DECISIONS.md` |
+| Backups of every settings write | `tcl/state/backups/` here, and `<media>/home.conf.bak.` on the TV |
+| Crash notes | `<media>/crash.txt` — the last three, newest first |
+| Last good settings copy | `<media>/home.conf.good`, restored only if `home.conf` disappears |
+| One-command check | `./tcl/check.sh` |
 
 Check that the TV still matches this file with `./tcl/state.sh --check`. If it prints a
 difference, something changed on the TV: read the diff before assuming the file is stale.
+
+## Checking it in one command
+
+```sh
+./tcl/check.sh
+```
+
+One pass/fail table instead of four commands and a memory of what "good" looks like: is the
+home screen running, is HOME pointing at it, is the old launcher off, can the app repair its
+own Guard, is the six-hour check armed, do the settings match this folder, has anything
+crashed, is the live TV app there, is the screen override intact. It reads only. Exit 0 means
+nothing failed; every warning names the one command that fixes it.
+
+Related, all read-only unless said otherwise:
+
+| | |
+|---|---|
+| `./tcl/state.sh --diff` | the TV's settings against this folder, in words |
+| `./tcl/state.sh --set dim=60` | change one setting; validated, backed up, applied, restarted |
+| `./tcl/state.sh --check` | the same comparison plus the Guard and the duplicate launcher |
+| `./tcl/state.sh` | re-capture this folder from the TV |
+| `./tcl/state.sh --restore` | put the saved `home.conf` and wallpaper back |
 
 ## If the home screen is lost
 

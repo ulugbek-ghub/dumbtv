@@ -14,6 +14,9 @@
 #   - capture never writes a setting, a package or a file on the TV except the folder above
 #   - no /system writes, no factory reset, no uninstall
 #   - --restore only puts back the launcher's own home.conf and wallpaper, and asks first
+#   - --set checks the value against the code, keeps the file it replaces on both ends, and
+#     restarts the home screen with `am start` — never `am force-stop`, which would wipe the
+#     accessibility setting that holds HOME
 #   - identifiers stay out: no serial, MAC, IP, Wi-Fi name or account email is written,
 #     so the repo copy can be committed.
 #
@@ -22,23 +25,42 @@
 # Usage:
 #   ./tcl/state.sh                 # capture: read-only on the TV, writes the folder
 #   ./tcl/state.sh --check         # compare the TV with tcl/state/, change nothing
+#   ./tcl/state.sh --diff          # the same comparison, in words
+#   ./tcl/state.sh --set dim=60    # change one setting, validated, backed up first
 #   ./tcl/state.sh --restore       # put tcl/state/home.conf and the wallpaper back
 #   ./tcl/state.sh --restore -y    # same, without the question
+#   ./tcl/state.sh --set night=    # one empty value puts a setting back to its default
 #   ADB_SERIAL=192.0.2.10:5555 ./tcl/state.sh     (192.0.2.0/24 is the documentation range)
+#
+# --set is the one the owner asked for: "change one setting from my computer" without
+# hand-editing a file or remembering which values are legal. It validates against
+# tcl/glass/choices.py, which reads the values out of Config.java, so a typo is refused
+# here rather than discovered on the TV. Every write keeps the previous copy.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ADB="${ADB:-adb}"
 MODE="capture"
 ASSUME_YES=0
-for arg in "$@"; do
-  case "$arg" in
+SET_PAIR=""
+die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --restore) MODE="restore" ;;
     --check)   MODE="check" ;;
+    --diff)    MODE="diff" ;;
+    --set)
+      MODE="set"; shift
+      SET_PAIR="${1:-}"
+      [[ -n "$SET_PAIR" ]] || die "--set needs key=value, for example --set dim=60"
+      ;;
     -y|--yes)  ASSUME_YES=1 ;;
     ""|--capture|--save) ;;
-    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 PKG=tv.dumbtv.home.glass          # the glass launcher installed on this TV
@@ -46,9 +68,6 @@ TVPKG=com.tcl.tv                  # TCL's own live TV app
 LOCAL="$REPO/tcl/state"
 TV=/sdcard/dumbtv
 MEDIA="/sdcard/Android/media/$PKG"
-
-die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
-say() { printf '%s\n' "$*"; }
 
 # adbs <args...> — always one device, once the serial is known. Adb ends its output with
 # a blank line, so callers strip \r and the empty line.
@@ -98,15 +117,44 @@ PENDING_MEDIA="$(dev ls "$MEDIA" | tr '\n' ' ')"
 
 # --- 2. check: is the TV still what tcl/state/ says it is? --------------------
 tv_conf() { adbs shell "cat $MEDIA/home.conf" | tr -d '\r'; }
+BACKUPS="$LOCAL/backups"
+CHOICES="$REPO/tcl/glass/choices.py"
+
+# The live config, or a stop. An empty read means the app or the folder is missing, and
+# writing a setting over that would hide the real problem.
+pull_conf() {   # pull_conf <file>
+  local conf
+  conf="$(tv_conf)"
+  [[ -n "$conf" ]] || die "could not read $MEDIA/home.conf — is dumbtv home installed?"
+  printf '%s\n' "$conf" > "$1"
+}
+
+# Before any write: keep what was there, on both ends. Locally under tcl/state/backups/
+# (git-ignored), on the TV beside the live file where it can be restored without a laptop.
+# Five local and three on the TV: home.conf is a couple of kilobytes, so this is nothing,
+# but an unbounded pile of them is still a pile.
+backup_conf() {  # backup_conf <stamp>
+  local stamp=$1
+  mkdir -p "$BACKUPS"
+  [[ -f "$LOCAL/home.conf" ]] && cp "$LOCAL/home.conf" "$BACKUPS/home.conf.$stamp"
+  dev "cp $MEDIA/home.conf $MEDIA/home.conf.bak.$stamp 2>/dev/null; \
+ls -t $MEDIA/home.conf.bak.* 2>/dev/null | sed -n '4,\$p' | xargs rm -f" >/dev/null 2>&1
+  ls -t "$BACKUPS"/home.conf.* 2>/dev/null | sed -n '6,$p' | while read -r old; do rm -f "$old"; done
+  return 0
+}
+
+# The live TV copy compared with the saved one, in words. confdiff.py is the whole reason
+# this is not a `diff -u`: it names the setting, the value on the TV and the value in the file.
+compare() {     # compare <tv-conf-file>
+  python3 "$REPO/tcl/glass/confdiff.py" "$LOCAL/home.conf" "$1"
+}
 
 if [[ "$MODE" == "check" ]]; then
   [[ -f "$LOCAL/home.conf" ]] || die "tcl/state/home.conf is missing; run ./tcl/state.sh first"
-  if diff -u "$LOCAL/home.conf" <(tv_conf) >/tmp/dumbtv-state-diff 2>&1; then
-    say "home.conf: the TV matches tcl/state/home.conf"
-  else
-    say "home.conf: the TV differs from tcl/state/home.conf"
-    sed -n '1,60p' /tmp/dumbtv-state-diff
-  fi
+  tmp="$(mktemp "${TMPDIR:-/tmp}/dumbtv-check.XXXXXX")"
+  pull_conf "$tmp"
+  compare "$tmp"
+  rm -f "$tmp"
   [[ -f "$LOCAL/STATE.md" ]] && say "STATE.md: captured $(sed -n 's/^Captured: //p' "$LOCAL/STATE.md" | head -1)"
   say "launcher $LAUNCHER_VER, live TV $TV_VER, TV app last input $TV_INPUT_LAST, $N_DISABLED disabled packages"
 
@@ -131,6 +179,58 @@ if [[ "$MODE" == "check" ]]; then
   exit 0
 fi
 
+# --- 2b. diff: the same comparison, in words ---------------------------------
+if [[ "$MODE" == "diff" ]]; then
+  [[ -f "$LOCAL/home.conf" ]] || die "tcl/state/home.conf is missing; run ./tcl/state.sh first"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/dumbtv-diff.XXXXXX")"
+  pull_conf "$tmp"
+  compare "$tmp"
+  rm -f "$tmp"
+  say ""
+  say "the TV's own copy is $MEDIA/home.conf; the saved one is tcl/state/home.conf"
+  say "to make the TV match this file: ./tcl/state.sh --restore"
+  exit 0
+fi
+
+# --- 2c. set: change one setting, validated, backed up first -----------------
+if [[ "$MODE" == "set" ]]; then
+  command -v python3 >/dev/null || die "python3 is needed to validate a setting"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/dumbtv-set.XXXXXX")"
+  pull_conf "$tmp"
+  # Checks the value, writes it, then says what changed: "Image dim: 40% -> 60%". The legal
+  # values come from Config.java through choices.py, so the check cannot be out of date with
+  # the installed app and a typo is refused here instead of being found on the TV.
+  python3 "$CHOICES" --apply "$tmp" "$SET_PAIR" || exit 2
+
+  if cmp -s "$tmp" "$LOCAL/home.conf" 2>/dev/null; then
+    say "already set: $SET_PAIR — nothing written"
+    rm -f "$tmp"
+    exit 0
+  fi
+  stamp="$(date '+%Y%m%d-%H%M%S')"
+  backup_conf "$stamp"
+  say "backup: tcl/state/backups/home.conf.$stamp and $MEDIA/home.conf.bak.$stamp"
+
+  adbs push "$tmp" "$MEDIA/home.conf" >/dev/null || die "could not push home.conf"
+  # The app reads its own copy first, and merges the media copy only when it is new. Both
+  # are written so a change takes effect even if that merge is skipped, and the marker is
+  # dropped so the merge runs once and agrees.
+  dev "mkdir -p /sdcard/Android/data/$PKG/files" >/dev/null 2>&1
+  adbs push "$tmp" "/sdcard/Android/data/$PKG/files/home.conf" >/dev/null 2>&1 \
+    || say "warning: could not write the app's own copy; the change still applies on restart"
+  dev "rm -f /sdcard/Android/data/$PKG/files/home.conf.applied" >/dev/null 2>&1
+  cp "$tmp" "$LOCAL/home.conf"
+  dev "mkdir -p $TV" >/dev/null 2>&1
+  adbs push "$LOCAL/home.conf" "$TV/home.conf" >/dev/null 2>&1 || true
+  rm -f "$tmp"
+
+  # No force-stop: it wipes the accessibility setting that holds HOME. A warm start is
+  # enough — Home.onNewIntent re-reads the file, which is why the change shows at once.
+  dev am start -n "$PKG/.Home" >/dev/null 2>&1 || say "warning: could not restart dumbtv home"
+  say "set on the TV, and in tcl/state/home.conf and $TV/home.conf"
+  exit 0
+fi
+
 # --- 3. restore --------------------------------------------------------------
 if [[ "$MODE" == "restore" ]]; then
   [[ -f "$LOCAL/home.conf" ]] || die "tcl/state/home.conf is missing; nothing to restore"
@@ -143,6 +243,11 @@ if [[ "$MODE" == "restore" ]]; then
     read -r answer
     case "$answer" in y|Y|yes|YES) ;; *) say "nothing done"; exit 0 ;; esac
   fi
+  # Keep what is on the TV now. Running restore twice, or running it by mistake, then costs
+  # nothing: the copy it replaced is in tcl/state/backups/ and beside the live file.
+  stamp="$(date '+%Y%m%d-%H%M%S')"
+  backup_conf "$stamp"
+  say "backup of the current settings: tcl/state/backups/home.conf.$stamp"
   adbs push "$LOCAL/home.conf" "$MEDIA/home.conf" >/dev/null || die "could not push home.conf"
   # The app reads its own copy in its data folder first, and only merges the media copy when
   # that one is new (it remembers what it merged in home.conf.applied). A restore that pushed
@@ -203,6 +308,7 @@ printf '%s\n' "$DISABLED" | sed '/^$/d' > "$LOCAL/packages-disabled.txt"
 # over. Every claim here was checked on this set.
 APPS_ORDER="$(sed -n 's/^apps.order=//p' "$LOCAL/home.conf")"
 APPS_HIDE="$(sed -n 's/^apps.hide=//p' "$LOCAL/home.conf")"
+APPS_PINNED="$(sed -n 's/^apps.pinned=//p' "$LOCAL/home.conf" | head -1)"
 conf() { sed -n "s/^$1=//p" "$LOCAL/home.conf" | head -1; }
 FIRST_TILES="$(printf '%s' "$APPS_ORDER" | tr ',' '\n' | head -4 | paste -sd' ' -)"
 # The household's 4K source image is kept next to the state, so a re-encode can be redone.
@@ -274,10 +380,21 @@ is the live copy, which is what the TV actually runs.
 | accent | $(conf accent) |
 | garland | $(conf garland) |
 | weather | $(conf weather) |
+| text | $(conf text) |
+| night | $(conf night) |
+| wobble | $(conf wobble) |
 
 App row order, first four: $FIRST_TILES
 
+Pinned, always first in this order: ${APPS_PINNED:-none}. A pinned tile cannot be moved or
+hidden from the TV; TCL's live TV app is pinned third on purpose, so it stays there after a
+reinstall or a pushed default file.
+
 TCL's live TV app is $TV_ROW_NOTE. Hidden tiles: ${APPS_HIDE:-none}.
+
+**Why each value is what it is** is in \`tcl/state/DECISIONS.md\`, also on the TV at
+\`/sdcard/dumbtv/DECISIONS.md\`. Read that before "correcting" a value that looks wrong: it
+records the ones that were chosen, and the three times a default silently replaced one.
 
 ## Wallpaper
 
@@ -387,9 +504,36 @@ ones that matter beyond taste:
 | Phone pairing fix | \`tcl/link.sh\` — re-enables only the TCL/Google pairing packages |
 | Session history | \`tcl/REPORT.md\`, \`tcl/logs/\` (git-ignored) |
 | Config default | \`tcl/home-glass.conf\` — the hand-maintained copy; this folder's is the live one |
+| Why the values are what they are | \`tcl/state/DECISIONS.md\`, and \`/sdcard/dumbtv/DECISIONS.md\` |
+| Backups of every settings write | \`tcl/state/backups/\` here, and \`$MEDIA/home.conf.bak.\` on the TV |
+| Crash notes | \`$MEDIA/crash.txt\` — the last three, newest first |
+| Last good settings copy | \`$MEDIA/home.conf.good\`, restored only if \`home.conf\` disappears |
+| One-command check | \`./tcl/check.sh\` |
 
 Check that the TV still matches this file with \`./tcl/state.sh --check\`. If it prints a
 difference, something changed on the TV: read the diff before assuming the file is stale.
+
+## Checking it in one command
+
+\`\`\`sh
+./tcl/check.sh
+\`\`\`
+
+One pass/fail table instead of four commands and a memory of what "good" looks like: is the
+home screen running, is HOME pointing at it, is the old launcher off, can the app repair its
+own Guard, is the six-hour check armed, do the settings match this folder, has anything
+crashed, is the live TV app there, is the screen override intact. It reads only. Exit 0 means
+nothing failed; every warning names the one command that fixes it.
+
+Related, all read-only unless said otherwise:
+
+| | |
+|---|---|
+| \`./tcl/state.sh --diff\` | the TV's settings against this folder, in words |
+| \`./tcl/state.sh --set dim=60\` | change one setting; validated, backed up, applied, restarted |
+| \`./tcl/state.sh --check\` | the same comparison plus the Guard and the duplicate launcher |
+| \`./tcl/state.sh\` | re-capture this folder from the TV |
+| \`./tcl/state.sh --restore\` | put the saved \`home.conf\` and wallpaper back |
 
 ## If the home screen is lost
 
@@ -421,7 +565,7 @@ EOF
 # /sdcard/dumbtv is plain external storage: adb writes it, any agent reads it, and it
 # does not disappear when the launcher is uninstalled.
 dev "mkdir -p $TV" >/dev/null 2>&1
-for f in STATE.md home.conf settings.txt packages-disabled.txt; do
+for f in STATE.md DECISIONS.md home.conf settings.txt packages-disabled.txt; do
   adbs push "$LOCAL/$f" "$TV/$f" >/dev/null || die "could not push $f to $TV"
 done
 for f in wallpaper.webp wallpaper-original.png; do

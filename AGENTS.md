@@ -236,9 +236,21 @@ The TV behind the `tcl/` work is a TCL G10 on Android TV (SDK 34), not Fire OS, 
 state — the home
 screen's Options, the app row order, the wallpaper, the TCL settings, the packages already
 dealt with and the fixes already made — is recorded in [tcl/state/STATE.md](tcl/state/STATE.md)
-and on the TV at `/sdcard/dumbtv/STATE.md`. **Read it before changing anything there**;
-most of what looks unbroken-but-odd is on the "already fixed" list. `./tcl/state.sh --check`
-says whether the TV still matches the file, and [tcl/README.md](tcl/README.md) has the rest.
+and on the TV at `/sdcard/dumbtv/STATE.md`. **Read it before changing anything there**, and
+read [tcl/state/DECISIONS.md](tcl/state/DECISIONS.md) before "correcting" a setting that looks
+wrong: most of what looks unbroken-but-odd is on the "already fixed" list, and each value there
+has the reason it has that value, because a default silently replacing a chosen one has broken
+this TV three times.
+
+```sh
+./tcl/check.sh                  # one pass/fail table; changes nothing
+./tcl/state.sh --diff           # the TV's settings against tcl/state/, in words
+./tcl/state.sh --set dim=60     # change one setting; validated, backed up, applied
+```
+
+`check.sh` is the one to run first and last; a warning names the command that fixes it.
+`--set` refuses a value this build does not know, so a setting is never typo'd onto the TV.
+[tcl/README.md](tcl/README.md) has the rest.
 
 ## A TV the lists do not cover
 

@@ -120,16 +120,24 @@ jobs:
           jar="$ANDROID_HOME/platforms/android-34/android.jar"
           src=tcl/glass/src/tv/dumbtv/home/glass
           rm -rf /tmp/glass-src /tmp/glass-out && mkdir -p /tmp/glass-src /tmp/glass-out
-          for t in FocusColorTest MeterTest RecentTest SeasonTest; do
+          for t in FocusColorTest MeterTest RecentTest SeasonTest NightTest SunTest; do
             sed 's/^package tv\.dumbtv\.home;/package tv.dumbtv.home.glass;/' \
               "tcl/glass/tests/$t.java" > "/tmp/glass-src/$t.java"
           done
           javac -d /tmp/glass-out -cp "$jar" "$src"/Item.java "$src"/Recent.java \
             "$src"/FocusColor.java "$src"/Config.java "$src"/Ui.java "$src"/Meter.java \
-            "$src"/Season.java /tmp/glass-src/*.java
-          for t in FocusColorTest MeterTest RecentTest SeasonTest; do
+            "$src"/Season.java "$src"/Night.java "$src"/Sun.java /tmp/glass-src/*.java
+          for t in FocusColorTest MeterTest RecentTest SeasonTest NightTest SunTest; do
             java -cp "/tmp/glass-out:$jar" "tv.dumbtv.home.glass.$t"
           done
+      - name: the settings doc and the config files agree with the code
+        run: |
+          # Expands every `new Choice(...)` in Config.java and fails if a setting is
+          # undocumented, a default is not one of its values, or a config file carries a key
+          # this build does not read. The list of legal values also feeds `state.sh --set`.
+          ./tcl/glass/choices.py --check
+      - name: the state tooling agrees with the code
+        run: python3 -m unittest tests.test_state -v
       - name: no private addresses or hardware ids
         run: |
           # Device logs and screenshots in tcl/ hold a real household's identifiers and are
