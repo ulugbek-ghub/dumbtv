@@ -113,7 +113,9 @@ TV_INPUT_LAST="$(dev settings get secure tcl_sys_tv_input_last_device_id)"
 N_DISABLED="$(printf '%s\n' "$DISABLED" | grep -c .)"
 SCAN_STATE="$(dev getprop sys.scan.state)"
 TUNER="$(dev dumpsys tv_input | grep -o 'com.tcl.tvinput/.TunerInputService/HW[0-9]*' | head -1)"
-PENDING_MEDIA="$(dev ls "$MEDIA" | tr '\n' ' ')"
+# The backup copies are left out: they say nothing about what the folder holds, and there is
+# one for every change ever made.
+PENDING_MEDIA="$(dev ls "$MEDIA" | grep -v '^home\.conf\.bak\.' | tr '\n' ' ')"
 
 # --- 2. check: is the TV still what tcl/state/ says it is? --------------------
 tv_conf() { adbs shell "cat $MEDIA/home.conf" | tr -d '\r'; }
@@ -196,17 +198,23 @@ fi
 if [[ "$MODE" == "set" ]]; then
   command -v python3 >/dev/null || die "python3 is needed to validate a setting"
   tmp="$(mktemp "${TMPDIR:-/tmp}/dumbtv-set.XXXXXX")"
+  before="$(mktemp "${TMPDIR:-/tmp}/dumbtv-set-before.XXXXXX")"
   pull_conf "$tmp"
+  cp "$tmp" "$before"
   # Checks the value, writes it, then says what changed: "Image dim: 40% -> 60%". The legal
   # values come from Config.java through choices.py, so the check cannot be out of date with
   # the installed app and a typo is refused here instead of being found on the TV.
   python3 "$CHOICES" --apply "$tmp" "$SET_PAIR" || exit 2
 
-  if cmp -s "$tmp" "$LOCAL/home.conf" 2>/dev/null; then
+  # Compared against the TV's own copy before the change, not against tcl/state/home.conf:
+  # the repo file legitimately differs, and comparing to it made --set refuse to write
+  # whenever the TV and the repo happened to disagree.
+  if cmp -s "$tmp" "$before" 2>/dev/null; then
     say "already set: $SET_PAIR — nothing written"
-    rm -f "$tmp"
+    rm -f "$tmp" "$before"
     exit 0
   fi
+  rm -f "$before"
   stamp="$(date '+%Y%m%d-%H%M%S')"
   backup_conf "$stamp"
   say "backup: tcl/state/backups/home.conf.$stamp and $MEDIA/home.conf.bak.$stamp"
@@ -310,6 +318,23 @@ APPS_ORDER="$(sed -n 's/^apps.order=//p' "$LOCAL/home.conf")"
 APPS_HIDE="$(sed -n 's/^apps.hide=//p' "$LOCAL/home.conf")"
 APPS_PINNED="$(sed -n 's/^apps.pinned=//p' "$LOCAL/home.conf" | head -1)"
 conf() { sed -n "s/^$1=//p" "$LOCAL/home.conf" | head -1; }
+# The value the app will actually use: what the file says, or the app's own default when the
+# key is absent or left empty (`night=` means "put it back"). The default is read from
+# choices.py, which reads Config.java, so this table cannot drift from the code.
+DEFAULTS="$(python3 "$CHOICES" 2>/dev/null | sed -n 's/^\([a-z.]*\)  *\([^ ]*\)  .*/\1=\2/p')"
+confv() {
+  local v d
+  v="$(conf "$1")"
+  if [[ -z "$v" ]]; then
+    d="$(printf '%s\n' "$DEFAULTS" | sed -n "s/^$1=//p" | head -1)"
+    printf '%s (default)' "${d:-unset}"
+  else
+    printf '%s' "$v"
+  fi
+}
+# Pins are a long comma list; written out with a space after each comma it reads as a list
+# instead of one very long word that wraps wherever the terminal feels like it.
+PINNED_READABLE="$(printf '%s' "${APPS_PINNED:-none}" | sed 's/,/, /g')"
 FIRST_TILES="$(printf '%s' "$APPS_ORDER" | tr ',' '\n' | head -4 | paste -sd' ' -)"
 # The household's 4K source image is kept next to the state, so a re-encode can be redone.
 if dev "[ -f $TV/wallpaper-source-4k.jpg ] && echo yes" | grep -q yes; then
@@ -318,9 +343,35 @@ else
   FOURK_NOTE="none saved; only the encoded files above exist"
 fi
 TV_ROW_NOTE="not on a home row"
-if [[ ",$APPS_ORDER," == *,com.tcl.tv,* ]]; then
-  TV_ROW_NOTE="in the app row, first"
-  [[ "$(printf '%s' "$APPS_ORDER" | cut -d, -f1)" == "$TVPKG" ]] || TV_ROW_NOTE="in the app row"
+# What the screen shows is the pinned list first, then the rest of apps.order — a pinned app
+# ignores its place in apps.order. Reading the row order alone said "TCL's app is first"
+# while the panel showed it third, which is exactly the kind of doc that gets a fix undone.
+EFFECTIVE=""
+eff_add() {
+  case ",$EFFECTIVE," in *",$1,"*) return 0 ;; esac
+  if [[ -z "$EFFECTIVE" ]]; then EFFECTIVE="$1"; else EFFECTIVE="$EFFECTIVE,$1"; fi
+}
+for p in $(printf '%s' "${APPS_PINNED:-}" | tr ',' ' '); do
+  [[ -n "$p" ]] && eff_add "$p"
+done
+for p in $(printf '%s' "$APPS_ORDER" | tr ',' ' '); do
+  [[ -n "$p" ]] && eff_add "$p"
+done
+TV_POS=0
+n=0
+for p in $(printf '%s' "$EFFECTIVE" | tr ',' ' '); do
+  n=$((n + 1))
+  if [[ "$p" == "$TVPKG" ]]; then TV_POS=$n; break; fi
+done
+ordinal() {
+  case "$1" in
+    1) echo first ;;  2) echo second ;; 3) echo third ;;  4) echo fourth ;;
+    5) echo fifth ;;  6) echo sixth ;;  7) echo seventh ;; 8) echo eighth ;;
+    9) echo ninth ;; 10) echo tenth ;; *) echo "$1th" ;;
+  esac
+}
+if [[ $TV_POS -gt 0 ]]; then
+  TV_ROW_NOTE="in the app row, $(ordinal "$TV_POS")"
 fi
 
 {
@@ -368,27 +419,27 @@ is the live copy, which is what the TV actually runs.
 
 | Setting | Value |
 |---|---|
-| tiles | $(conf tiles) |
-| layout | $(conf layout) |
-| order | $(conf order) |
-| labels | $(conf labels) |
-| inputs | $(conf inputs) |
-| background | $(conf background) |
-| dim | $(conf dim) |
-| rotate | $(conf rotate) |
-| lock | $(conf lock) |
-| accent | $(conf accent) |
-| garland | $(conf garland) |
-| weather | $(conf weather) |
-| text | $(conf text) |
-| night | $(conf night) |
-| wobble | $(conf wobble) |
+| tiles | $(confv tiles) |
+| layout | $(confv layout) |
+| order | $(confv order) |
+| labels | $(confv labels) |
+| inputs | $(confv inputs) |
+| background | $(confv background) |
+| dim | $(confv dim) |
+| rotate | $(confv rotate) |
+| lock | $(confv lock) |
+| accent | $(confv accent) |
+| garland | $(confv garland) |
+| weather | $(confv weather) |
+| text | $(confv text) |
+| wobble | $(confv wobble) |
 
 App row order, first four: $FIRST_TILES
 
-Pinned, always first in this order: ${APPS_PINNED:-none}. A pinned tile cannot be moved or
-hidden from the TV; TCL's live TV app is pinned third on purpose, so it stays there after a
-reinstall or a pushed default file.
+Pinned, always first in this order: $PINNED_READABLE. A pinned tile cannot be moved or
+hidden from the TV, and it keeps its place even when \`apps.order\` says otherwise; TCL's live
+TV app is pinned third on purpose, so it stays there after a reinstall or a pushed default
+file.
 
 TCL's live TV app is $TV_ROW_NOTE. Hidden tiles: ${APPS_HIDE:-none}.
 
@@ -403,7 +454,7 @@ records the ones that were chosen, and the three times a default silently replac
 | File | \`$MEDIA/wallpaper.webp\` (what the TV shows now) |
 | Original | \`$MEDIA/wallpaper-original.png\` |
 | 4K source | ${FOURK_NOTE} |
-| Rotation | $(conf rotate) |
+| Rotation | $(confv rotate) |
 | Dim | $(conf dim) |
 | Media folder | ${PENDING_MEDIA% } |
 

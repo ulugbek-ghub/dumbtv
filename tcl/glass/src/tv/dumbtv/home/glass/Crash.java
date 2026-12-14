@@ -83,26 +83,38 @@ final class Crash {
         if (cause != null) entry.append("caused by ").append(cause).append('\n');
         if (entry.length() > MAX_ENTRY) entry.setLength(MAX_ENTRY);
 
-        String old = read(file);
-        StringBuilder out = new StringBuilder(entry);
-        // Keep the previous entries, newest first, up to KEEP.
-        int seen = 1;
-        for (String part : old.split("(?m)^=== ")) {
-            if (part.trim().isEmpty()) continue;
-            if (seen++ > KEEP) break;
-            out.append("=== ").append(part);
-            if (!part.endsWith("\n")) out.append('\n');
-        }
+        String out = merge(entry.toString(), read(file));
 
         File tmp = new File(parent, FILE + ".tmp");
         try (FileOutputStream os = new FileOutputStream(tmp)) {
-            os.write(out.toString().getBytes(StandardCharsets.UTF_8));
+            os.write(out.getBytes(StandardCharsets.UTF_8));
             os.getFD().sync();
         } catch (IOException e) {
             Log.w("dumbtv", "could not write the crash note", e);
             return;
         }
         if (!tmp.renameTo(file)) Log.w("dumbtv", "could not replace the crash note");
+    }
+
+    /**
+     * The entry just written, then the newest of what was already there, in all at most
+     * {@link #KEEP} entries.
+     *
+     * The first version counted the new entry as 1 and then let three old ones through — one
+     * more than the file is meant to hold, which the TV showed as four entries. The count
+     * belongs to what is kept, not to what is read, so it starts at 1 and the old ones fill
+     * the remaining {@code KEEP - 1}.
+     */
+    static String merge(String entry, String old) {
+        StringBuilder out = new StringBuilder(entry);
+        int kept = 1;
+        for (String part : old.split("(?m)^=== ")) {
+            if (part.trim().isEmpty()) continue;
+            if (kept++ >= KEEP) break;
+            out.append("=== ").append(part);
+            if (!part.endsWith("\n")) out.append('\n');
+        }
+        return out.toString();
     }
 
     static String read(File file) {

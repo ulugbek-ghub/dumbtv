@@ -275,26 +275,22 @@ The installer does not overwrite them. SF Pro is read from the media folder at
 runtime and is not bundled in the APK. A factory reset or a wiped media folder
 removes it; re-push the owner's copy to restore it.
 
-### The clock in the wallpaper
+### Weather is text only
 
 Weather is off by default and needs `weather.lat` / `weather.lon` in the settings
-file. When it is on, the same Open-Meteo call that fills the weather line also
-carries `is_day` and the day's `sunrise` / `sunset`, and those tint the wallpaper:
-warm for 45 minutes either side of sunrise and sunset, cool at night, nothing in
-daylight. It costs no second request and no second timer, and the tint is one
-stored colour, rewritten only when the phase changes. Without a reading the clock
-alone still gives day and night, so a TV that has not reached the network looks
-right anyway.
+file. It fills the one line under the date — condition, current temperature and
+the day's range — and nothing else. The wallpaper is left alone.
 
-### Night, text size and movement
+An earlier 1.7.0 build also tinted the wallpaper by the sun (warm around sunrise
+and sunset, cool at night) and dimmed the whole screen after 22:00. Both were shown
+on the panel and rejected by the household as ugly; they are removed, not merely
+switched off, so there is no setting to turn back on. Do not bring the wash, the
+sunrise/sunset maths or the night veil back without being asked.
 
-Three settings that change the screen rather than the layout, all in Options:
+### Text size and movement
 
-- **Night dim** (`night=22-07` and so on) adds 22 points to Image dim inside the
-  window, to a maximum of 80, and lays a 15% veil over the whole screen. The veil
-  is what dims the clock and the tiles as well; a background dim alone cannot,
-  because the background may be black. The hour is read on every tick, so the
-  window opens and closes without a reboot or an alarm.
+Two settings that change the screen rather than the layout, both in Options:
+
 - **Text size** (`text=large|xlarge`) scales the clock, date, weather, section
   titles and tile names by 1.18 or 1.4. Tiles keep their size, so nothing
   re-flows.

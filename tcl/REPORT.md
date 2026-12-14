@@ -1026,3 +1026,71 @@ All changes are in `Home.java`. Rebuilt as the same 1.5.1 / code 7, no permiss
 |---------|------|------|---------|
 | 1.5 | 6 | 2026-10-26 | Refinement pass (SF Pro, no labels, centring, motion) + persistence fix |
 | 1.5.1 | 7 | 2026-11-15 | Pre-emptive Guard cover on cold boot, UI polish, bloatware disable |
+
+---
+
+## Fourth session (2026-12-14) — 1.7.0 judged on the panel, then 1.7.1
+
+The TV was reachable for the whole session, so every new feature was looked at on the
+panel instead of only built. That found four bugs in scripts and one in the app that the
+unit tests had no way to catch.
+
+### What was verified on the TV, with a measurement
+
+| Feature | Check | Result |
+|---|---|---|
+| Pinned order | TV's `apps.order` still begins `com.tcl.tv`; row shows YouTube, TelecomTV, TV | pins override the order, as designed |
+| Golden-hour tint | same sky patch, `weather=off` vs `on` | `R−B` `−2.1` → `+21.1` |
+| Night dim | clock moved to 23:06, veil off vs on | clock luma 58.6 → 39.4; tiles 0.82× |
+| Text `large` / `xlarge` | screenshots at both | bigger, clock clears the top-bar buttons |
+| Wallpaper wobble | pixel offset between two focus positions | off `dx=0`; on `dx=12` |
+| Test pattern | held BACK on the owner's remote | opened at 17:28:42, closed 17:28:45 |
+| Crash notes | `am crash` ×4 | app recovered by itself; last 3 kept, newest first |
+| Self-repair | wiped `enabled_accessibility_services`, fired the CHECK broadcast | setting restored, accessibility on, Guard bound, no reboot |
+
+### Bugs found only because the hardware was reachable
+
+1. `check.sh` treated `pm disable-user` (`enabled=3`, `DISABLED_USER`) as "still enabled",
+   and failed a correctly disabled launcher every run. It now decides from
+   `pm list packages -d`.
+2. `check.sh` looked for the self-check alarm as `act=…`; the real token is
+   `tag=*alarm*:…CHECK`. An unanchored match also hit the other package's `CHECK_FILTER`.
+3. `state.sh --set` compared the result against `tcl/state/home.conf` instead of the TV's
+   own copy, so it silently refused to write whenever the two disagreed.
+4. `choices.py --apply` rewrote only the first of a repeated key. `Config` reads the last,
+   so a duplicate key made the edit appear to work and change nothing.
+5. `Crash.java` kept four entries, not three: the count included the new entry *and* let
+   `KEEP` old ones through.
+6. `state.sh` derived TCL's place in the row from `apps.order`, so `STATE.md` claimed
+   "first" while the panel showed third. It now applies the pins first.
+
+### Removed at the owner's request — 1.7.1
+
+Being able to see the result changed two decisions. In the owner's words: "I don't need
+the day/night dim/warmness, they look ugly."
+
+| Removed | Evidence it was the right call |
+|---|---|
+| The sunrise/sunset tint on the wallpaper | warm sky measured `R−B +21.1`; the wallpaper is a daylight photograph and the tint fought it |
+| The night dim (30% darker after 22:00) | at 23:34, after the removal, the screen is exactly as bright as at 17:34 |
+
+Both were **deleted from the source** — `Sun.java`, `Night.java`, the `night` choice, the
+wash view and their tests — not left at `off`. A rejected look should not be one Options
+tap away from coming back.
+
+Wobble was tried and **kept on**; text size was tried and left at `normal`.
+
+### Build
+
+| | |
+|---|---|
+| Version | 1.7.1 (code 18) |
+| APK | 934 864 bytes, 6 uses-permission entries |
+| Signer | `tcl/glass/release.keystore` |
+| Unit tests | 242, all passing |
+| `./tcl/check.sh` | 9 ok, 0 warnings, exit 0 |
+| Settings comparison | `--check` and `--diff` clean; `choices.py --check` agrees |
+
+`choices.py --check` gained its missing direction: a row in `docs/home-settings.md` for a
+setting the app no longer has is now a failure. That is what let the `night` row outlive
+the setting.

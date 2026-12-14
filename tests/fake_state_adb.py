@@ -82,7 +82,9 @@ def run(cmd):
             print("      android.permission.WRITE_SECURE_SETTINGS: granted=true")
         if name == "tv.dumbtv.home":
             # The duplicate launcher: installed but switched off by install.sh.
-            enabled = STATE.get("duplicate_enabled", 0)
+            # 3 is DISABLED_USER, which is what `pm disable-user` records — the real value
+            # on this set, and the one that caught a real bug in check.sh.
+            enabled = STATE.get("duplicate_enabled", 3)
             print("    User 0: ceDataInode=1 installed=true hidden=false suspended=false "
                   f"stopped=true enabled={enabled}")
         return
@@ -96,22 +98,29 @@ def run(cmd):
         print("4242" if cmd.split(" ", 1)[1] == PKG else "")
         return
     if cmd == "dumpsys alarm":
-        if not STATE.get("alarm", True):
-            return
-        # The shape `dumpsys alarm` prints for a pending broadcast alarm.
-        print("    ELAPSED_WAKEUP #0: Alarm{7 type 2 when +5h59m30s "
-              + PKG + "}")
-        print("      tag=*walarm*:" + PKG + ".CHECK")
-        print("      PendingIntent{9: PendingIntentRecord{8 " + PKG
-              + " broadcast act=" + PKG + ".CHECK}}")
+        # The real shape, copied from the TCL set: the alarm is found by its tag, and the
+        # interval is what tells a six-hour check from any other alarm the app owns.
+        print("    ELAPSED #21: Alarm{7 type 3 tv.dumbtv.home.glass}")
+        if STATE.get("alarm", True):
+            print("      tag=*alarm*:" + PKG + ".CHECK")
+            print("      type=ELAPSED window=+4h30m0s0ms repeatInterval="
+                  + str(STATE.get("alarm_interval", 21600000)) + " count=0 flags=0x8")
+        else:
+            print("      tag=*alarm*:" + PKG + ".CHECK_FILTER")
+            print("      type=ELAPSED window=+1h0m0s0ms repeatInterval=0 count=0 flags=0x8")
+        print("      operation=PendingIntent{9: PendingIntentRecord{8 " + PKG + "}}")
+        return
+    if cmd == "pm list packages -d":
+        # Before the name form below: "-d" would otherwise be read as a package name.
+        # Only what is actually disabled, so the "old launcher is off" line is decided by
+        # this list the way it is on a real TV.
+        if STATE.get("duplicate_enabled", 3) in (2, 3):
+            print("package:tv.dumbtv.home")
         return
     if cmd.startswith("pm list packages "):
         wanted = cmd.split(" ", 3)[3] if len(cmd.split(" ", 3)) > 3 else ""
         if wanted in (PKG, "com.tcl.tv", "tv.dumbtv.home"):
             print(f"package:{wanted}")
-        return
-    if cmd == "pm list packages -d":
-        print("package:tv.dumbtv.home")
         return
     if cmd == "pm list packages":
         for name in (PKG, "com.tcl.tv", "tv.dumbtv.home"):

@@ -129,15 +129,6 @@ final class Config {
             new String[] {"Normal", "Large", "Extra large"});
 
     /**
-     * A dimmer screen in the evening. Written the way it is said: {@code 22-07} is ten at night
-     * until seven. It adds {@link Night#EXTRA_DIM} percent to Image dim and drops it again in
-     * the morning, so the picture is what softens, not the remote's settings.
-     */
-    static final Choice NIGHT = new Choice("night", "Night dim", "off",
-            new String[] {"off", "21-06", "22-07", "23-08"},
-            new String[] {"Off", "21:00 to 06:00", "22:00 to 07:00", "23:00 to 08:00"});
-
-    /**
      * A few pixels of parallax on the wallpaper as the focus moves. Off by default: it is the
      * one effect that can look cheap on a television GPU, so it is opt-in and can be turned
      * off from the remote without a rebuild.
@@ -147,7 +138,7 @@ final class Config {
             new String[] {"Still", "Slight"});
 
     static final Choice[] CHOICES = {ACCENT, TILES, LAYOUT, ORDER, LABELS, TEXT, CLOCK, WEATHER,
-            MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, NIGHT, ROTATE, WOBBLE, LOCK, GARLAND};
+            MEMORY, INPUTS, SWITCH, BACKGROUND, DIM, ROTATE, WOBBLE, LOCK, GARLAND};
 
     /**
      * Where the order comes from. A tile named here is always in this position, whatever

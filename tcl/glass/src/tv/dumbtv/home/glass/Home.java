@@ -92,20 +92,12 @@ public final class Home extends Activity {
     private ImageView wall;
     private Scrim scrim;
     private View shade;
-    /** The warm or cool wash the weather puts over the picture; transparent by day. */
-    private View wash;
     private View tint;
-    /** The night dim, above everything: it dims the screen, not just the photograph. */
-    private View night;
     private TextView clock, date;
     private static final long WEATHER_UPDATE_MS = 1800_000; // 30 min
     private TextView weather;
     private double weatherTemp, weatherHigh = Double.NaN, weatherLow = Double.NaN;
     private int weatherCode = -1;
-    /** Open-Meteo's own day flag and the day's sunrise and sunset, in minutes after midnight. */
-    private boolean weatherDay = true;
-    private int sunriseMin = -1, sunsetMin = -1;
-    private int weatherPhase = -1;
     private Runnable weatherRunner;
     private Meter meter;
     /** The scrolling column of the page: the head and the app rows. */
@@ -128,8 +120,6 @@ public final class Home extends Activity {
     private boolean patternOpened;
     /** Text size and wallpaper movement, read on every apply: both are Options settings. */
     private float textScale = 1f;
-    /** What the veil is doing now, so a tick that changes nothing touches no view. */
-    private boolean nightOn;
     /** Fires while BACK is held; a tap never reaches it. */
     private final Runnable patternHold = new Runnable() {
         @Override
@@ -778,10 +768,6 @@ public final class Home extends Activity {
         root.addView(scrim, new FrameLayout.LayoutParams(MATCH, MATCH));
         shade = new View(this);
         root.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
-        // The weather's light sits over the dim and under the tiles, so a warm evening does not
-        // wash out the text. One solid colour, changed at most once a minute.
-        wash = new View(this);
-        root.addView(wash, new FrameLayout.LayoutParams(MATCH, MATCH));
         tint = new View(this);
         root.addView(tint, new FrameLayout.LayoutParams(MATCH, MATCH));
 
@@ -931,11 +917,6 @@ public final class Home extends Activity {
         // focus: the remote must keep moving through the tiles with it up.
         garland = new Garland(this);
         root.addView(garland, new FrameLayout.LayoutParams(MATCH, dp(Garland.HEIGHT_DP)));
-        // Last child, so it dims the garland and the tiles as well as the picture: a night dim
-        // that left the white text at full brightness would not be dimming the screen.
-        night = new View(this);
-        night.setBackgroundColor(Color.TRANSPARENT);
-        root.addView(night, new FrameLayout.LayoutParams(MATCH, MATCH));
         return root;
     }
 
@@ -1066,21 +1047,6 @@ public final class Home extends Activity {
     }
 
     /**
-     * Darkens the whole screen inside the evening window, and clears it again in the morning.
-     * It runs on every tick, so it only touches the view when the answer changed: setting a
-     * background allocates a drawable, and this screen is open for hours.
-     */
-    private void applyNight() {
-        if (night == null) return;
-        boolean on = Night.on(cfg.get(Config.NIGHT),
-                Calendar.getInstance().get(Calendar.HOUR_OF_DAY));
-        if (on == nightOn && night.getBackground() != null) return;
-        nightOn = on;
-        night.setBackgroundColor(on
-                ? Color.argb(Night.VEIL_ALPHA, 0, 0, 0) : Color.TRANSPARENT);
-    }
-
-    /**
      * A hair of parallax on the wallpaper, following the focus. The picture is scaled up a
      * little first, so the offset can never show an edge. Off unless Options › Wallpaper
      * movement is on, and skipped when the system animations are off.
@@ -1120,7 +1086,6 @@ public final class Home extends Activity {
         int accent = cfg.accent();
         textScale = textScale();
         applyText();
-        applyNight();
         applyWobble();
         for (ImageView c : chips) {
             Ui.discStyle(c, this);
@@ -1448,10 +1413,6 @@ public final class Home extends Activity {
         showGarland();
         // hourly and time-of-day rotations change while the screen stays open; a no-op otherwise
         background();
-        // 22:00 arrives while the TV is on, and so does sunset. Both are a stored value that is
-        // only written when it differs, so this costs one comparison a minute.
-        applyNight();
-        applyWeatherLight();
     }
 
     /** Capitalises the first letter of each word in {@code text}, respecting {@code locale}. */
@@ -1498,21 +1459,14 @@ public final class Home extends Activity {
                 org.json.JSONObject current = body.getJSONObject("current");
                 double temp = current.getDouble("temperature_2m");
                 int code = current.getInt("weather_code");
-                // is_day is what decides the tint when the timestamps are missing; it is
-                // optional in the response, so an old server keeps working.
-                boolean day = current.optInt("is_day", 1) == 1;
                 double high = Double.NaN, low = Double.NaN;
-                int sunrise = -1, sunset = -1;
                 org.json.JSONObject daily = body.optJSONObject("daily");
                 if (daily != null) {
                     high = first(daily.optJSONArray("temperature_2m_max"));
                     low = first(daily.optJSONArray("temperature_2m_min"));
-                    sunrise = Sun.minutes(firstText(daily.optJSONArray("sunrise")));
-                    sunset = Sun.minutes(firstText(daily.optJSONArray("sunset")));
                 }
                 final double h = high, l = low;
-                final int rise = sunrise, set = sunset;
-                ui.post(() -> updateWeather(temp, code, day, h, l, rise, set));
+                ui.post(() -> updateWeather(temp, code, h, l));
             } catch (Exception e) {
                 // Network or parse error – keep the last reading, or the cached one from the
                 // last time the TV had a network; on a first run with neither, show nothing.
@@ -1526,10 +1480,6 @@ public final class Home extends Activity {
         return a == null || a.length() == 0 || a.isNull(0) ? Double.NaN : a.optDouble(0);
     }
 
-    private static String firstText(org.json.JSONArray a) {
-        return a == null || a.length() == 0 || a.isNull(0) ? null : a.optString(0, null);
-    }
-
     /**
      * The Open-Meteo URL for the household's coordinates, or null when weather is off or the
      * location is unset. The coordinates live in the settings file ({@code weather.lat} and
@@ -1540,8 +1490,8 @@ public final class Home extends Activity {
         String lat = cfg.get("weather.lat", ""), lon = cfg.get("weather.lon", "");
         if (lat.isEmpty() || lon.isEmpty()) return null;
         return "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
-                + "&current=temperature_2m,weather_code,is_day"
-                + "&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min"
+                + "&current=temperature_2m,weather_code"
+                + "&daily=temperature_2m_max,temperature_2m_min"
                 + "&timezone=auto&temperature_unit=celsius";
     }
 
@@ -1566,18 +1516,13 @@ public final class Home extends Activity {
         return 0;
     }
 
-    private void updateWeather(double temp, int code, boolean day, double high, double low,
-            int sunrise, int sunset) {
+    private void updateWeather(double temp, int code, double high, double low) {
         weatherTemp = temp;
         weatherCode = code;
-        weatherDay = day;
         weatherHigh = high;
         weatherLow = low;
-        sunriseMin = sunrise;
-        sunsetMin = sunset;
         showWeather();
         saveWeather();
-        applyWeatherLight();
         // Reschedule the next update
         ui.removeCallbacks(weatherRunner);
         if (weatherRunner != null) ui.postDelayed(weatherRunner, WEATHER_UPDATE_MS);
@@ -1607,55 +1552,30 @@ public final class Home extends Activity {
      * now the last successful reading is on screen from the first frame.
      */
     private void saveWeather() {
-        cfg.setWeatherCache("1;" + weatherTemp + ";" + weatherCode + ";" + (weatherDay ? "1" : "0")
-                + ";" + weatherHigh + ";" + weatherLow + ";" + sunriseMin + ";" + sunsetMin);
+        // Six fields. The two that used to follow were the day's sunrise and sunset, for the
+        // light on the wallpaper; a cache written by an older build still has them, and they
+        // are simply not read.
+        cfg.setWeatherCache("1;" + weatherTemp + ";" + weatherCode + ";" + weatherHigh + ";"
+                + weatherLow);
     }
 
     private void restoreWeather() {
         String line = cfg.weatherCache();
         if (line.isEmpty()) return;
         String[] f = line.split(";");
-        if (f.length < 8) return;
+        if (f.length < 5) return;
         try {
             weatherTemp = Double.parseDouble(f[1]);
             weatherCode = Integer.parseInt(f[2]);
-            weatherDay = "1".equals(f[3]);
-            weatherHigh = Double.parseDouble(f[4]);
-            weatherLow = Double.parseDouble(f[5]);
-            sunriseMin = Integer.parseInt(f[6]);
-            sunsetMin = Integer.parseInt(f[7]);
-        } catch (NumberFormatException e) {
+            // f[3] held is_day, and f[6]/f[7] the sunrise and sunset, in builds up to 1.7.0.
+            // Still tolerated: a cache from one of those must not stop the line appearing.
+            int h = f[3].equals("0") || f[3].equals("1") ? 4 : 3;
+            weatherHigh = Double.parseDouble(f[h]);
+            weatherLow = Double.parseDouble(f[h + 1]);
+        } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
             return;
         }
         showWeather();
-        applyWeatherLight();
-    }
-
-    /**
-     * The light on the wallpaper: warm around sunrise and sunset, cool at night, nothing by day.
-     * Read from the same weather call, so it costs no extra network and no extra timer.
-     */
-    private void applyWeatherLight() {
-        if (wash == null) return;
-        int phase = weatherPhase();
-        if (phase == weatherPhase) return;
-        weatherPhase = phase;
-        int color = Sun.wash(phase), alpha = Sun.washAlpha(phase);
-        wash.setBackgroundColor(alpha == 0 ? Color.TRANSPARENT
-                : (color & 0x00FFFFFF) | (alpha << 24));
-    }
-
-    private int weatherPhase() {
-        if (!"on".equals(cfg.get(Config.WEATHER))) return Sun.DAY;
-        // Without a reading there is no sunrise to go by; the clock alone still gives day and
-        // night, which is the useful half of it.
-        if (sunriseMin < 0 && sunsetMin < 0 && weatherCode < 0) {
-            int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-            return h >= 7 && h < 19 ? Sun.DAY : Sun.NIGHT;
-        }
-        Calendar now = Calendar.getInstance();
-        int minutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-        return Sun.phase(weatherDay, minutes, sunriseMin, sunsetMin);
     }
 
     private void background() {
@@ -1694,11 +1614,6 @@ public final class Home extends Activity {
             root.setBackgroundColor(cfg.background());
         }
         int dim = Integer.parseInt(cfg.get(Config.DIM));
-        // The evening window pushes the picture darker rather than a separate dim, so the
-        // setting the owner chose is the floor and night is a step below it.
-        if (Night.on(cfg.get(Config.NIGHT), Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) {
-            dim = Math.min(Night.MAX_DIM, dim + Night.EXTRA_DIM);
-        }
         boolean picture = file != null || bundled;
         shade.setBackgroundColor(picture ? Color.argb(dim * 255 / 100, 0, 0, 0) : Color.TRANSPARENT);
         scrim.setVisibility(picture ? View.VISIBLE : View.GONE);

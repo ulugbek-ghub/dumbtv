@@ -1,6 +1,6 @@
 # dumbtv state — TCL TV
 
-Captured: 2026-12-13 23:23
+Captured: 2026-12-14 17:35
 Read this before changing anything. It records what is already done on this TV, so the
 work is not started again from zero. Regenerate it with `./tcl/state.sh`.
 
@@ -16,16 +16,10 @@ This file is in two places, identical:
 | Platform | Google TV / Android TV, SDK 34, build UTT2.250416.001 |
 | Screen | physical 3840x2160, overridden to 1920x1080 |
 | Density | 320 |
-| Home screen | `tv.dumbtv.home.glass` 1.6.0 — HOME opens it |
+| Home screen | `tv.dumbtv.home.glass` 1.7.1 — HOME opens it |
 | Accessibility service | tv.dumbtv.home.glass/tv.dumbtv.home.glass.Guard (what replaces the stock home on arrival) |
 | TCL live TV app | `com.tcl.tv` 3.19.00_30d302d_260610 |
 | Disabled packages | 32 (see packages-disabled.txt) |
-
-**1.7.0 is built and waiting in this repo, not yet on the TV** (the panel was unreachable
-when it was written). It adds the night dim, the sunrise/sunset light on the wallpaper, a
-bigger-text option, the wallpaper wobble, a test pattern on a held BACK, crash notes, and a
-six-hour self-repair. It keeps every setting above. Install it with `./tcl/glass/install.sh`
-while someone is at the TV; `1.6.0` stays installed and working until then.
 
 That count includes `tv.dumbtv.home`, the duplicate launcher switched off by
 `tcl/glass/install.sh` so it cannot take HOME. It is not part of the package pass.
@@ -59,15 +53,15 @@ is the live copy, which is what the TV actually runs.
 | accent | white |
 | garland | on |
 | weather | on |
-| text | normal (default) |
-| night | off (default) |
-| wobble | off (default) |
+| text | normal |
+| wobble | on |
 
 App row order, first four: com.tcl.tv com.google.android.youtube.tv uz.telecom.telecomtv com.vk.tv
 
-Pinned, always first in this order: com.google.android.youtube.tv, uz.telecom.telecomtv,
-com.tcl.tv. A pinned tile cannot be moved or hidden from the TV; TCL's live TV app is pinned
-third on purpose, so it stays there after a reinstall or a pushed default file.
+Pinned, always first in this order: com.google.android.youtube.tv, uz.telecom.telecomtv, com.tcl.tv. A pinned tile cannot be moved or
+hidden from the TV, and it keeps its place even when `apps.order` says otherwise; TCL's live
+TV app is pinned third on purpose, so it stays there after a reinstall or a pushed default
+file.
 
 TCL's live TV app is in the app row, third. Hidden tiles: com.vectorunit.purple.googleplay.
 
@@ -95,7 +89,7 @@ The 4K source is kept on the TV only, so the repo stays small.
 | | |
 |---|---|
 | Tuner input | `com.tcl.tvinput/.TunerInputService/HW2` |
-| Input the TV app last used | last=2, current=2 (2 = the tuner; current reads 21 whenever the app is closed) |
+| Input the TV app last used | last=2, current=21 (2 = the tuner; current reads 21 whenever the app is closed) |
 | Scan running now | off |
 | Android channel table | 0 rows in `content://android.media.tv/channel` |
 
@@ -184,9 +178,9 @@ ones that matter beyond taste:
 | Session history | `tcl/REPORT.md`, `tcl/logs/` (git-ignored) |
 | Config default | `tcl/home-glass.conf` — the hand-maintained copy; this folder's is the live one |
 | Why the values are what they are | `tcl/state/DECISIONS.md`, and `/sdcard/dumbtv/DECISIONS.md` |
-| Backups of every settings write | `tcl/state/backups/` here, and `<media>/home.conf.bak.` on the TV |
-| Crash notes | `<media>/crash.txt` — the last three, newest first |
-| Last good settings copy | `<media>/home.conf.good`, restored only if `home.conf` disappears |
+| Backups of every settings write | `tcl/state/backups/` here, and `/sdcard/Android/media/tv.dumbtv.home.glass/home.conf.bak.` on the TV |
+| Crash notes | `/sdcard/Android/media/tv.dumbtv.home.glass/crash.txt` — the last three, newest first |
+| Last good settings copy | `/sdcard/Android/media/tv.dumbtv.home.glass/home.conf.good`, restored only if `home.conf` disappears |
 | One-command check | `./tcl/check.sh` |
 
 Check that the TV still matches this file with `./tcl/state.sh --check`. If it prints a

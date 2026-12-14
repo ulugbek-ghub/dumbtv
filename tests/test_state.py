@@ -47,6 +47,10 @@ class FakeTV(unittest.TestCase):
         (self.repo / "tcl" / "state" / "home.conf").write_text(CONF)
         for name in ("choices.py", "confdiff.py"):
             shutil.copy(ROOT / "tcl" / "glass" / name, self.repo / "tcl" / "glass" / name)
+        # choices.py --check compares the settings in Config.java against this doc.
+        (self.repo / "docs").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "docs" / "home-settings.md",
+                    self.repo / "docs" / "home-settings.md")
 
         # The fake /sdcard: the media copy is the live one.
         self.tv = self.tmp / "sdcard"
@@ -133,6 +137,17 @@ class StateSetTest(FakeTV):
         self.assertIn("nothing written", done.stdout)
         self.assertFalse(any(c.startswith("push") for c in self.commands()))
 
+    def test_set_writes_when_the_result_would_match_the_repo_but_not_the_tv(self):
+        # The first version compared the result against tcl/state/home.conf to decide
+        # "nothing to do". Here the TV is on 60 and the repo on 40, so "set it to 40" is a
+        # real change to the TV — and the old code called it already set and wrote nothing.
+        self.media_conf.write_text(CONF.replace("dim=40", "dim=60"))
+        done = self.run_state("--set", "dim=40")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("nothing written", done.stdout)
+        self.assertIn("Image dim: 60% -> 40%", done.stdout)
+        self.assertIn("dim=40", self.media_conf.read_text())
+
     def test_a_setting_that_is_not_in_the_file_is_added(self):
         done = self.run_state("--set", "wobble=on")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -166,8 +181,10 @@ class StateSetTest(FakeTV):
         self.assertIn("is the bound service", done.stdout)
         self.assertFalse(any(c.startswith("push") for c in self.commands()))
 
-    def test_check_warns_about_the_duplicate_launcher(self):
-        done = self.run_state("--check")
+    def test_check_warns_about_an_enabled_duplicate_launcher(self):
+        # enabled=0 is COMPONENT_ENABLED_STATE_DEFAULT, which means on: that is the state
+        # that can steal HOME, and the one state.sh --check has to name.
+        done = self.run_script("state.sh", "--check", state={"duplicate_enabled": 0})
         self.assertIn("duplicate launcher tv.dumbtv.home is enabled", done.stdout)
 
 
@@ -187,6 +204,18 @@ class CheckTest(FakeTV):
         self.assertFalse(any(c.startswith("push") for c in self.commands()))
         self.assertFalse(any("force-stop" in c or "settings put" in c for c in self.commands()))
 
+    def test_a_launcher_disabled_with_disable_user_counts_as_off(self):
+        # `pm disable-user` records enabled=3 (DISABLED_USER), not 2. The first version of
+        # check.sh only accepted 0 and called a correctly disabled launcher a failure.
+        done = self.run_check({"duplicate_enabled": 3})
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("the old launcher is switched off", done.stdout)
+
+    def test_a_launcher_that_is_still_enabled_fails(self):
+        done = self.run_check({"duplicate_enabled": 1})
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("FAIL  the old launcher is still enabled", done.stdout)
+
     def test_a_wiped_guard_fails_with_the_command_that_fixes_it(self):
         done = self.run_check({"services": "null"})
         self.assertEqual(done.returncode, 1, done.stdout)
@@ -203,6 +232,17 @@ class CheckTest(FakeTV):
         done = self.run_check({"alarm": False})
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("warn  the six-hour self-check is not armed", done.stdout)
+
+    def test_an_armed_alarm_reports_its_real_interval(self):
+        # The check first looked for "act=" and missed the alarm a real TV had armed.
+        done = self.run_check()
+        self.assertIn("ok    the six-hour self-check is armed", done.stdout)
+        self.assertIn("repeatInterval=6h", done.stdout)
+
+    def test_an_alarm_at_the_wrong_interval_is_not_called_healthy(self):
+        done = self.run_check({"alarm_interval": 3600000})
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("armed at the wrong interval", done.stdout)
 
     def test_a_crash_note_is_shown_with_its_time(self):
         crash = ("=== 2026-12-13 21:04:11  v1.7.0  thread=main\n"
@@ -221,9 +261,49 @@ class CheckTest(FakeTV):
         self.assertIn("labels: the TV shows Always, the file says On focus", done.stdout)
 
 
+class SettingsDocTest(FakeTV):
+    """`choices.py --check`: the doc, the config files and Config.java have to agree.
+
+    It was one-way — every setting in the code had to have a row — which let the `night` row
+    outlive the setting itself. Both directions are checked now.
+    """
+
+    def run_choices(self, *args):
+        return subprocess.run(["python3", str(self.repo / "tcl" / "glass" / "choices.py"), *args],
+                              cwd=self.repo, capture_output=True, text=True, timeout=120)
+
+    def test_the_real_repo_agrees(self):
+        done = self.run_choices("--check")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_row_left_behind_for_a_removed_setting_is_reported(self):
+        doc = self.repo / "docs" / "home-settings.md"
+        doc.write_text(doc.read_text().replace(
+            "| `background` |",
+            "| `night` | `off` | `off` | A setting the app no longer has. |\n| `background` |", 1))
+        done = self.run_choices("--check")
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("night: documented in docs/home-settings.md but not a setting", done.stdout)
+
+    def test_a_value_is_not_mistaken_for_a_setting(self):
+        # Every table row lists its legal values in backticks. Reading the whole row as a key
+        # made the reverse check report `blue`, `medium` and `off` as missing settings.
+        done = self.run_choices("--check")
+        self.assertNotIn("blue: documented", done.stdout)
+        self.assertNotIn("off: documented", done.stdout)
+
+
 class CaptureTest(FakeTV):
     """A plain capture: the prose in STATE.md has to render, and DECISIONS.md has to reach
     the TV, or the next agent reading /sdcard/dumbtv/ gets half the story."""
+
+    def setUp(self):
+        super().setUp()
+        # A capture refuses to run without the reasons file, so every test in this class
+        # starts with one; the test below overwrites it with its own.
+        reasons = self.repo / "tcl" / "state" / "DECISIONS.md"
+        reasons.parent.mkdir(parents=True, exist_ok=True)
+        reasons.write_text("# Why\n\ndim is 40 because the panel is bright.\n")
 
     def test_capture_renders_state_and_copies_the_reasons(self):
         reasons = self.repo / "tcl" / "state" / "DECISIONS.md"
@@ -239,6 +319,47 @@ class CaptureTest(FakeTV):
         self.assertTrue((self.tv / "dumbtv" / "DECISIONS.md").is_file())
         self.assertIn("the panel is bright",
                       (self.tv / "dumbtv" / "DECISIONS.md").read_text())
+
+    def test_the_doc_reads_tcls_place_from_the_screen_not_from_apps_order(self):
+        # The pins decide what the row shows, so a doc that reads apps.order alone said
+        # "TCL's live TV app is in the app row, first" while the panel showed it third.
+        self.media_conf.write_text(CONF.replace(
+            "apps.order=com.google.android.youtube.tv,uz.telecom.telecomtv,com.tcl.tv,com.vk.tv",
+            "apps.order=com.tcl.tv,com.google.android.youtube.tv,uz.telecom.telecomtv,com.vk.tv"))
+        done = self.run_state()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        state = (self.repo / "tcl" / "state" / "STATE.md").read_text()
+        self.assertIn("TCL's live TV app is in the app row, third.", state)
+        self.assertNotIn("in the app row, first", state)
+
+    def test_an_empty_setting_shows_the_default_the_app_will_use(self):
+        # `rotate=` means "put it back to the app's default". The table used to render that as
+        # an empty cell, which reads like the setting is broken.
+        self.media_conf.write_text(CONF + "rotate=\n")
+        done = self.run_state()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        state = (self.repo / "tcl" / "state" / "STATE.md").read_text()
+        self.assertIn("| rotate | off (default) |", state)
+
+    def test_the_table_has_no_row_for_a_setting_the_app_dropped(self):
+        # A removed setting must not keep a row: `night` did, after the night dim was taken out
+        # on the owner's instruction, and the doc then described a setting nobody could change.
+        done = self.run_state()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        state = (self.repo / "tcl" / "state" / "STATE.md").read_text()
+        self.assertNotIn("| night |", state)
+
+    def test_the_media_listing_leaves_out_backup_copies(self):
+        # A .bak file says nothing about what the folder holds, and there is one per change.
+        (self.tv / "dumbtv").mkdir(parents=True, exist_ok=True)
+        for name in ("home.conf.bak.20260101-000000", "home.conf"):
+            (self.tv / "dumbtv" / name).write_text("x")
+        done = self.run_state()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        state = (self.repo / "tcl" / "state" / "STATE.md").read_text()
+        listing = [line for line in state.splitlines() if line.startswith("| Media folder |")]
+        self.assertEqual(len(listing), 1, state)
+        self.assertNotIn("home.conf.bak.", listing[0])
 
 
 if __name__ == "__main__":

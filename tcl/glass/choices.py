@@ -116,6 +116,25 @@ def doc_rows(text):
     return rows
 
 
+def doc_keys(text):
+    """The settings a table row documents: the first cell only.
+
+    `doc_rows` keys on every backticked word in a row, because a value has to be found in its
+    row. That makes it useless for asking the reverse question — "is this row's setting still
+    in the app?" — since it would answer with `blue`, `medium` and `off` as well.
+    """
+    keys = set()
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = line.strip().strip("|").split("|")
+        first = cells[0] if cells else ""
+        m = re.fullmatch(r"\s*`([a-z][a-z0-9.]*)`\s*", first)
+        if m:
+            keys.add(m.group(1))
+    return keys
+
+
 def check():
     text = CONFIG.read_text(encoding="utf-8")
     choices = parse_config(text)
@@ -149,6 +168,13 @@ def check():
         for key in FREE:
             if key not in rows:
                 problems.append(f"{key}: not documented in docs/home-settings.md")
+        # The other direction, which was missing: a row left behind for a setting the app no
+        # longer has. It is how `night` stayed in the table after the night dim was removed —
+        # the reader would look for a setting that does not exist. Run with --remove.
+        for key in sorted(doc_keys(doc)):
+            if key not in by_key and not key_allowed(key):
+                problems.append(f"{key}: documented in docs/home-settings.md but not a setting "
+                                f"in Config.java any more")
 
     for path in CONFS:
         for key in read_conf_keys(path):
@@ -245,20 +271,35 @@ def apply_file(path, pair):
     lines = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
     choices = {c["key"]: c for c in parse_config(CONFIG.read_text(encoding="utf-8"))}
     choice = choices.get(key)
-    old = None
-    out, hit = [], False
+
+    # Read the file the way Config does - last value wins - then write it back with each
+    # key once, at the position it first appeared. A file that has `labels=focus` twice is
+    # legal but confusing, and a key repeated with different values is a trap: Config uses
+    # the later one, so rewriting only the first would appear to work and change nothing.
+    order, latest = [], {}
+    comments = {}
     for line in lines:
-        if line.split("=", 1)[0].strip() == key:
-            old = line.split("=", 1)[1].strip()
-            # A repeated key keeps its first position and loses the later copies: Config
-            # reads the last one, so leaving one behind would silently undo this write.
-            if not hit:
-                out.append(f"{key}={value}")
-            hit = True
-        else:
-            out.append(line)
-    if not hit:
-        out.append(f"{key}={value}")
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("#") or "=" not in line:
+            comments.setdefault(len(order), []).append(line)
+            continue
+        k = line.split("=", 1)[0].strip()
+        if k not in latest:
+            order.append(k)
+        latest[k] = line.split("=", 1)[1].strip()
+    old = latest.get(key)
+    latest[key] = value
+    if key not in order:
+        order.append(key)
+
+    out = []
+    for i, k in enumerate(order):
+        for c in comments.get(i, []):
+            out.append(c)
+        out.append(f"{k}={latest[k]}")
+    for c in comments.get(len(order), []):
+        out.append(c)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(out).rstrip("\n") + "\n", encoding="utf-8")
 

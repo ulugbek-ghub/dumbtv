@@ -81,8 +81,20 @@ else
   row FAIL "it cannot repair HOME by itself" "the grant is missing; run ./tcl/glass/install.sh"
 fi
 
-if dev dumpsys alarm | grep -q "act=$PKG.CHECK"; then
-  row ok "the six-hour self-check is armed" "a wiped Guard is repaired without a reboot"
+# The alarm is identified by its tag, which `dumpsys alarm` prints as
+# `tag=*alarm*:tv.dumbtv.home.glass.CHECK`. The plain launcher's CHECK_FILTER is a
+# different alarm and must not match, so the whole package-qualified name is searched.
+# Anchored at the end of the line: an unanchored search for "...glass.CHECK" also matches
+# "...glass.CHECK_FILTER", which is a different alarm.
+ALARM_LINE="$(dev dumpsys alarm | grep -E "tag=.*:${PKG//./\\.}\\.CHECK$" | head -1)"
+if [[ -n "$ALARM_LINE" ]]; then
+  INTERVAL="$(dev dumpsys alarm | grep -A 1 -E "tag=.*:${PKG//./\\.}\\.CHECK$" \
+    | sed -n 's/.*repeatInterval=\([0-9]*\).*/\1/p' | head -1)"
+  if [[ "$INTERVAL" == 21600000 ]]; then
+    row ok "the six-hour self-check is armed" "repeatInterval=6h, inexact, no wake-up"
+  else
+    row warn "the self-check alarm is armed at the wrong interval" "repeatInterval=${INTERVAL:-unknown}, expected 21600000"
+  fi
 else
   row warn "the six-hour self-check is not armed" "it arms on the next start of the home screen"
 fi
@@ -92,8 +104,13 @@ DUPSTATE="$(dev dumpsys package "$DUP" | sed -n 's/.*User 0:.*enabled=\([0-9]*\)
 # package contains the plain one as a prefix, and a count would never be zero.
 if ! dev pm list packages "$DUP" | grep -qx "package:$DUP"; then
   row ok "the old launcher is not installed" "nothing else can take HOME"
-elif [[ "$DUPSTATE" == 0 ]]; then
-  row ok "the old launcher is switched off" "$DUP enabled=0"
+elif dev pm list packages -d | grep -qx "package:$DUP"; then
+  # `pm disable-user` records DISABLED_USER (enabled=3), not DISABLED (2). Both mean off;
+  # only DEFAULT (0) and ENABLED (1) mean it can still claim HOME. The disabled list is
+  # what a person would check, so it decides.
+  row ok "the old launcher is switched off" "$DUP is in pm list packages -d (enabled=$DUPSTATE)"
+elif [[ "$DUPSTATE" == 2 || "$DUPSTATE" == 3 ]]; then
+  row ok "the old launcher is switched off" "$DUP enabled=$DUPSTATE, not in the -d list"
 else
   row FAIL "the old launcher is still enabled" "run ./tcl/glass/install.sh (it switches it off)"
 fi

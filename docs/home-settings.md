@@ -43,7 +43,6 @@ Every one of these is in Options, in this order, and can be set in the file by i
 | `switch` | `auto` | `auto` `tv` `home` | What opens an HDMI input: the TV's own app, or the launcher's built-in screen. |
 | `background` | `black` | `black` `graphite` `midnight` `image` `adaptive` `adaptive-tint` | A flat colour, a picture from `wallpapers/`, a solid colour taken from the focused app's icon, or the picture tinted by that colour. |
 | `dim` | `40` | `0` `20` `40` `60` `80` | How far the picture is darkened under the scrims, in percent. |
-| `night` | `off` | `off` `21-06` `22-07` `23-08` | In that window, `dim` goes up by 22 points (to 80 at most) and the whole screen gets a 15% veil. Clears itself in the morning. |
 | `rotate` | `off` | `off` `visit` `hourly` `daily` `daytime` | Which wallpaper shows: one, a different one each time you come home, each hour, each day, or by time of day. |
 | `wobble` | `off` | `off` `on` | A few pixels of parallax on the wallpaper as the focus moves. Off by default: it is the effect most likely to look cheap on a TV GPU. |
 | `lock` | `off` | `off` `on` | Hides Options and Settings from the home screen and turns off the tile menu. Hold ⋯ Menu for three seconds to get back in. |
