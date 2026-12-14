@@ -10,3 +10,8 @@ __pycache__/
 *.pyc
 # Editor/agent-local settings, not project content.
 .claude/
+# The household's 4K wallpaper source (5312x2819). The encoded picture the TV shows, and a
+# 1920x1080 original, are in tcl/state/; this is the larger file they were made from, kept
+# beside them for a re-encode. 3.6 MB of JPEG is not worth carrying in git — do not delete
+# it, and do not treat its presence as a leftover to clean up.
+snow-mountains-*.jpg
